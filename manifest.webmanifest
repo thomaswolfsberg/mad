@@ -1,0 +1,17 @@
+{
+  "id": "./",
+  "name": "Mad",
+  "short_name": "Mad",
+  "description": "Opskrifter fra screenshots og indkøbsliste",
+  "lang": "da",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5f6f8",
+  "theme_color": "#5c1f4a",
+  "icons": [
+    { "src": "ikon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "ikon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "ikon-512-maske.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

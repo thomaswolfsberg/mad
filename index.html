@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#5c1f4a">
+<meta name="robots" content="noindex">
+<title>Mad</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="ikon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="side"></main>
+<nav id="faner" aria-label="Sider">
+  <a href="#/">Opskrifter</a>
+  <a href="#/liste">Indkøbsliste</a>
+</nav>
+<div id="besked" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>
