@@ -607,7 +607,11 @@ function tolkIngredienser(L, r, nr) {
       }
       if (overskrift) { r.ingredienser.push({ type: 'overskrift', tekst: t.replace(/:$/, ''), del: nr, ...(l.konf < 60 && { tvivl: { slags: 'laest', tekst: usikkerTekst(l) } }) }); return; }
       // En lang vare, der er brudt over to linjer, står tættere end to varer.
-      if (forrige && forrige.type === 'vare' && /^[\p{Ll}(]/u.test(t) && normal > 0 && gab < 0.7 * normal) { forrige.tekst += ' ' + t; return; }
+      if (forrige && forrige.type === 'vare' && /^[\p{Ll}(]/u.test(t) && normal > 0 && gab < 0.7 * normal) {
+        forrige.tekst += ' ' + t;
+        if (l.konf < 60) forrige.tvivl = { slags: 'laest', tekst: usikkerTekst(l) };
+        return;
+      }
     }
     const v = laesVare(t);
     const usikker = l.konf < (v.min === null ? 60 : 35) || !/^[\p{L}(]/u.test(v.navn) || /^([%Y&]|\d+\p{L}{3})/u.test(t);
@@ -635,28 +639,27 @@ function tolkTrin(L, r, nr) {
     const t = l.tekst, gab = i ? afst[i - 1] : Infinity;
     if (/^(?:trin\s*)?\d{1,2}\s*[.):]?$/i.test(l.raa)) { nyt = true; return; }
     if (l.overskrift) { r.trin.push({ type: 'overskrift', tekst: t, del: nr }); nyt = true; return; }
-    const uens = l.uens && { slags: 'laest', tekst: `Læst forskelligt på to billeder. Det andet sted står: "${l.uens}"` };
+    const tvivl = l.uens ? { slags: 'laest', tekst: `Læst forskelligt på to billeder. Det andet sted står: "${l.uens}"` } : l.konf < 60 ? { slags: 'laest', tekst: usikkerTekst(l) } : null;
     if (!bogstaver(t)) return;
     const forrige = r.trin[r.trin.length - 1];
     const m = t.match(RE_TRIN);
-    if (m) { r.trin.push({ type: 'trin', tekst: t.slice(m[0].length), nr: +m[1], del: nr, ...(uens && { tvivl: uens }) }); nyt = false; return; }
+    if (m) { r.trin.push({ type: 'trin', tekst: t.slice(m[0].length), nr: +m[1], del: nr, ...(tvivl && { tvivl }) }); nyt = false; return; }
     const n = L[i + 1];
     const luft = erLuft(gab);
     const naesteNyt = n && (RE_TRIN.test(n.tekst) || erLuft(afst[i]));
     if (t.length < 40 && /^\p{Lu}/u.test(t) && !/[.!?,]$/.test(t) && n && (luft || i === 0) && naesteNyt) {
-      r.trin.push({ type: 'overskrift', tekst: t.replace(/:$/, ''), del: nr });
+      r.trin.push({ type: 'overskrift', tekst: t.replace(/:$/, ''), del: nr, ...(tvivl && { tvivl }) });
       nyt = true;
       return;
     }
     if (!nyt && forrige && forrige.type === 'trin' && (nummereret || !luft)) {
       forrige.tekst += (/\p{L}-$/u.test(forrige.tekst) ? '' : ' ') + t;
-      if (uens) forrige.tvivl = uens;
+      if (tvivl) forrige.tvivl = tvivl;
       return;
     }
     const raekke = { type: 'trin', tekst: t, del: nr };
-    if (uens) raekke.tvivl = uens;
+    if (tvivl) raekke.tvivl = tvivl;
     else if (l.gaet) raekke.tvivl = { slags: 'laest', tekst: 'Hører denne linje med i opskriften?' };
-    else if (l.konf < 60) raekke.tvivl = { slags: 'laest', tekst: usikkerTekst(l) };
     else if (/^\p{Ll}/u.test(t)) raekke.tvivl = { slags: 'laest', tekst: 'Begyndelsen af dette trin er ikke på billedet.' };
     r.trin.push(raekke);
     nyt = false;

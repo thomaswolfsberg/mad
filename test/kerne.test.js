@@ -257,6 +257,19 @@ test('varianter i noten, pr. person og store bogstaver', () => {
   assert.equal(k.ingredienser.filter((x) => x.type === 'vare').length, 5);
 });
 
+test('en linje, der er skåret over ved kanten, bliver gul', () => {
+  for (const sidste of [['1. Kog pastaen, og gem en kop', 'vrøvl xkq zzhest'], ['1. Kog pastaen.', '2. Vrøvl xkq zzhest']]) {
+    const b = billede(0, 9, ['Fremgangsmåde', ...sidste]);
+    b.linjer[2].konf = 20;
+    b.hoejde = b.linjer[2].y1;
+    const k = lavKladde([b]);
+    assert.match(k.trin.at(-1).tvivl.tekst, /skåret over/);
+  }
+  const b = billede(0, 9, ['Ingredienser', '200 g mel', '2 æg', 'xkq zzhest']);
+  b.linjer[3].konf = 20;
+  assert.ok(lavKladde([b]).ingredienser.at(-1).tvivl);
+});
+
 /* ---------- Backup ---------- */
 
 test('backup kan hentes ind og overskriver ikke', () => {
