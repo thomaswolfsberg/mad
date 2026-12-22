@@ -1,7 +1,7 @@
 // Appens egne filer gemmes, så den åbner uden net. Kun lagre med appens eget navn må slettes.
 const FORNAVN = 'mad-opskrifter-';
-const CACHE = FORNAVN + '1.4.0';
-const FILER = ['./', 'index.html', 'style.css', 'app.js', 'kerne.js', 'aflaes.js', 'lager.js', 'manifest.webmanifest', 'ikon-192.png', 'ikon-512.png', 'ikon-512-maske.png', 'vendor/tesseract.min.js', 'vendor/worker.min.js', 'vendor/dan.traineddata.gz'];
+const CACHE = FORNAVN + '1.5.0';
+const FILER = ['./', 'index.html', 'style.css', 'app.js', 'kerne.js', 'nemlig.js', 'varer.json', 'aflaes.js', 'lager.js', 'manifest.webmanifest', 'ikon-192.png', 'ikon-512.png', 'ikon-512-maske.png', 'vendor/tesseract.min.js', 'vendor/worker.min.js', 'vendor/dan.traineddata.gz'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILER.map((f) => new Request(f, { cache: 'reload' })))));

@@ -154,14 +154,14 @@ const FLERTAL = {
 };
 const TIL_FLERTAL = new Map(Object.entries(FLERTAL));
 
-function vareNoegle(navn) {
+export function vareNoegle(navn) {
   const n = navn.toLowerCase().replace(/é/g, 'e').replace(/[.\s]+/g, ' ').trim();
   return TIL_FLERTAL.get(n) || n;
 }
 
 // Kun noter om tilberedning kan ses bort fra. "frossen", "dåse" eller "okse" er en anden vare.
 // Hakket løg købes som løg, men hakket kød og revet ost er andre varer.
-function noteNoegle(note, groent) {
+export function noteNoegle(note, groent) {
   const ligegyldig = (n) => {
     if (/^(til (pynt|servering|stegning|drys)|efter smag)$/.test(n)) return true;
     const rest = n.split(/[^\p{L}]+/u).filter((o) => o && !/^(i|og|på|af|meget|godt|let)$/.test(o) && !(groent && /^(fint|groft|små|store|tynde|tykke)$/.test(o)));
@@ -190,7 +190,7 @@ for (const [afd, ord] of Object.entries(ORD)) {
   for (const o of ord.split(' ')) for (const f of new Set([o, TIL_FLERTAL.get(o) || o])) ORDLISTE.push([f, afd]);
 }
 
-const harMadord = (w) => ORDLISTE.some(([o]) => w === o || stamme(w) === stamme(o) || (o.length >= 4 && w.endsWith(o)));
+export const harMadord = (w) => ORDLISTE.some(([o]) => w === o || stamme(w) === stamme(o) || (o.length >= 4 && w.endsWith(o)));
 const ENDELSER = new Set(['løg', 'kål', 'ost']);
 const harKendtOrd = (t) => (t.toLowerCase().match(/\p{L}+/gu) || []).some((w) => findEnhed(w) || ORDLISTE.some(([o]) => w === o || ((o.length >= 4 || ENDELSER.has(o)) && w.endsWith(o))));
 const KENDTE_ORD = new Set(ORDLISTE.map(([o]) => o));
@@ -261,7 +261,7 @@ export function lavVarer(valg) {
   });
 }
 
-// Det, der søges efter i en netbutik: varens navn uden mængde, enhed og anvendelse.
+// Det, der søges efter i varekataloget: varens navn uden mængde, enhed og anvendelse.
 const RE_SAFT = new RegExp(`^(?:(?:fint?)?reven?t?\\s+)?(?:saft|saften|skal|skallen)(?:\\s+og\\s+(?:saft|skal))?\\s+(?:af|fra)\\s+(?:ca\\.?\\s+)?(?:(?:en halv|en|et|to|${TAL}(?:\\s*[-–]\\s*${TAL})?)\\s+)?(?=\\p{L})`, 'iu');
 const RE_LIDT = /^(?:(?:en|et)\s+)?(?:(?:lille|god|stor|stort)\s+)?(?:smule|klat|sjat|skvæt|drys|anelse|håndfuld|knivspids|nip|par|lidt)\s+(?!til(?!\p{L}))(?=\p{L})/iu;
 const RE_VAEGT_FOER = new RegExp(`^(?:[àáa]\\s*)?(?:ca\\.?\\s*)?${TAL}\\s*(?:[x×]\\s*${TAL}\\s*)?(?:g|gram|kg|ml|cl|dl|l|liter|cm)\\.?\\s+(?=\\p{L})`, 'iu');
@@ -295,8 +295,6 @@ export function soegeord(navn) {
     .replace(/\s+/g, ' ').trim() || foerst;
   return /^hvidløgsfed$/i.test(t) ? 'hvidløg' : t;
 }
-
-export const nemligAdresse = (navn) => `https://www.nemlig.com/?search=${encodeURIComponent(soegeord(navn))}`;
 
 // Én ingrediens regnet om til et andet antal portioner.
 export function omregn(tekst, fra, til) {
@@ -995,7 +993,7 @@ const RE_TILRET = /(dressing|sovs|sauce|creme|coleslaw|dip|pesto)(en|n)?$/i;
 const RE_HANDLING = /^(brun|kog|steg|bag|lav|skær|rør|pisk|bland|saml|forbered|tilbered|gør|læg|svits|damp|rist|grill|varm|hak|ælt|form|rul)\s+(\p{L}+\s+)*\p{L}+(en|et|ne)$/iu;
 const FYLDORD = new Set('til og på med den det der som fra ved efter eller samt lidt frisk friske hakket hakkede finthakket revet brune hvide røde grønne gule sorte store små stor lille mørk mørke lys lyse tørret tørrede stødt fint groft ekstra gerne økologisk økologiske usaltet'.split(' '));
 const BASIS = new Set('salt peber vand olie smør bagepapir'.split(' '));
-const stamme = (w) => { const f = TIL_FLERTAL.get(w) || w; return (f.length > 4 && !f.endsWith('ris') ? f.replace(/(erne|ene|ens|ets|en|et|er|ne|e|n|s)$/, '') : f).replace(/([^aeiouyæøå])\1$/, '$1'); };
+export const stamme = (w) => { const f = TIL_FLERTAL.get(w) || w; return (f.length > 4 && !f.endsWith('ris') ? f.replace(/(erne|ene|ens|ets|en|et|er|ne|e|n|s)$/, '') : f).replace(/([^aeiouyæøå])\1$/, '$1'); };
 const ordI = (t) => (t.toLowerCase().match(/\p{L}+/gu) || []).filter((w) => w.length >= 2 && !FYLDORD.has(w));
 const sammeOrd = (a, b) => {
   const x = stamme(a), y = stamme(b);
@@ -1218,8 +1216,9 @@ function samlDele(dele) {
 
 const indhold = (o) => JSON.stringify([o.navn.replace(/ \(fra backup\)$/, ''), o.portioner, o.ingredienser.map((x) => [x.type, x.tekst]), o.trin.map((x) => [x.type, x.tekst])]);
 
-export function lavBackup(opskrifter, nu = new Date()) {
-  return JSON.stringify({ app: 'mad-opskrifter', version: 1, gemt: nu.toISOString(), opskrifter }, null, 1);
+// "nemlig" er de huskede valg af varer. Ældre backupfiler har dem ikke.
+export function lavBackup(opskrifter, nemlig = {}, nu = new Date()) {
+  return JSON.stringify({ app: 'mad-opskrifter', version: 1, gemt: nu.toISOString(), opskrifter, nemlig }, null, 1);
 }
 
 // Overskriver aldrig: findes opskriften i en anden udgave, kommer backuppens ind ved siden af.
@@ -1239,6 +1238,14 @@ export function laesBackup(tekst, eksisterende, nytId) {
     if (!o || typeof o.navn !== 'string' || !(o.portioner > 0)) throw new Error('Backupfilen er beskadiget.');
     return { id: typeof o.id === 'string' && o.id ? o.id : nytId(), navn: o.navn, portioner: +o.portioner, ingredienser: raekker(o.ingredienser, ['vare', 'overskrift']), trin: raekker(o.trin, ['trin', 'overskrift']) };
   });
+  const nemlig = {};
+  if (d.nemlig !== undefined) {
+    if (!d.nemlig || typeof d.nemlig !== 'object' || Array.isArray(d.nemlig)) throw new Error('Backupfilen er beskadiget.');
+    for (const [k, v] of Object.entries(d.nemlig)) {
+      if (!v || typeof v.id !== 'string' || !/^\d+$/.test(v.id) || typeof v.navn !== 'string' || typeof v.str !== 'string') throw new Error('Backupfilen er beskadiget.');
+      Object.defineProperty(nemlig, k, { value: { id: v.id, navn: v.navn, str: v.str }, enumerable: true, configurable: true, writable: true });
+    }
+  }
   const kendt = new Set(eksisterende.map(indhold)), ider = new Set(eksisterende.map((o) => o.id));
   const nye = [];
   for (const o of alle) {
@@ -1248,5 +1255,5 @@ export function laesBackup(tekst, eksisterende, nytId) {
     ider.add(o.id);
     nye.push(o);
   }
-  return { nye, uaendrede: alle.length - nye.length };
+  return { nye, uaendrede: alle.length - nye.length, nemlig };
 }

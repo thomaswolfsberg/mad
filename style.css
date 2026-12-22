@@ -76,9 +76,14 @@ input[type=checkbox] { flex: none; width: 28px; height: 28px; margin: 0; accent-
 .afdeling h2 { margin-bottom: 4px; }
 .varer { background: var(--flade); border: 1px solid var(--streg); border-radius: 10px; }
 .varer li + li { border-top: 1px solid var(--streg); }
-.varer li { display: flex; align-items: stretch; }
-.varer .nemlig { flex: none; display: flex; align-items: center; padding: 0 14px; border-left: 1px solid var(--streg); font-size: 14px; }
-.varer label { flex: 1; min-width: 0; display: flex; gap: 14px; align-items: center; margin: 0; padding: 11px 14px; min-height: 52px; font-weight: 400; cursor: pointer; }
+.varer li { display: flex; flex-wrap: wrap; align-items: stretch; }
+.varer .nemlig { flex: none; width: 112px; display: grid; border-left: 1px solid var(--streg); }
+.varer .nemlig > * { min-height: 52px; width: 100%; padding: 6px 8px; display: flex; align-items: center; justify-content: center; text-align: center; border: 0; border-radius: 0; background: none; color: var(--kaal); font-size: 14px; font-weight: 600; text-decoration: underline; }
+.varer .nemlig > * + * { border-top: 1px solid var(--streg); }
+.varer .valgt { flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 0 0 56px; border-top: 1px dashed var(--streg); color: var(--svag); font-size: .92rem; }
+.varer .valgt span { padding: 6px 0; }
+.varer .valgt button { flex: none; width: 112px; padding: 6px 8px; background: none; border: 0; color: var(--svag); font-size: 14px; font-weight: 400; text-decoration: underline; }
+.varer label { flex: 1 1 0; min-width: 0; display: flex; gap: 14px; align-items: center; margin: 0; padding: 11px 14px; min-height: 52px; font-weight: 400; cursor: pointer; }
 .varer small { display: block; color: var(--svag); }
 .varer input:checked + .vare { color: var(--svag); text-decoration: line-through; }
 
@@ -93,5 +98,9 @@ input[type=checkbox] { flex: none; width: 28px; height: 28px; margin: 0; accent-
 dialog { border: 0; border-radius: 14px; padding: 20px; width: min(92vw, 420px); color: inherit; }
 dialog::backdrop { background: rgb(35 32 42 / .55); }
 dialog p { margin: 0 0 8px; }
+.varevalg h2 { margin: 0 0 4px; }
+.varevalg ul { display: grid; gap: 8px; margin: 12px 0; }
+.varevalg .kort { width: 100%; padding: 10px 14px; text-align: left; font-weight: 400; border-color: var(--streg); }
+.varevalg .kort em { font-style: normal; font-size: .85rem; color: var(--kaal); }
 progress { width: 100%; height: 12px; accent-color: var(--kaal); }
 @media (prefers-reduced-motion: reduce) { #besked { transition: none; } }

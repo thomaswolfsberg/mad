@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup, delRetter, lavKladder, omregn, omregnTrin, soegeord, nemligAdresse } from '../kerne.js';
+import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup, delRetter, lavKladder, omregn, omregnTrin, soegeord } from '../kerne.js';
+import { kurvLink, dele, forslag } from '../nemlig.js';
 
 const op = (portioner, ...tekster) => ({ navn: 'x', portioner, trin: [], ingredienser: tekster.map((tekst) => ({ type: 'vare', tekst })) });
 const liste = (...valg) => lavVarer(valg.map(([o, p]) => ({ opskrift: o, portioner: p || o.portioner }))).map((v) => `${v.maengde} ${v.navn}`.trim());
@@ -492,10 +493,53 @@ test('mængder i trinnene: ovn, forme, stykstørrelser og småord i varenavne', 
   assert.equal(halv('Smør 1 tsk. ketchup på hver bolle, og læg 1 skive ost på.'), 'Smør 1 tsk. ketchup på hver bolle, og læg 1 skive ost (ikke regnet om) på.');
 });
 
-test('søgeord og adresse til nemlig.com: varens navn uden mængde og enhed', () => {
+test('søgeord til nemlig.com: varens navn uden mængde og enhed', () => {
   for (const [t, v] of [['200 g tofu', 'tofu'], ['mælk 1 l', 'mælk'], ['3 fed hvidløg', 'hvidløg'], ['hvidløgsfed', 'hvidløg'], ['4 x 4 cm ingefær', 'ingefær'], ['tomater (400 g)', 'tomater'], ['2 dåser hakkede tomater à 400 g', 'hakkede tomater'],
     ['kylling på 1500 g', 'kylling'], ['1 blomkål på ca. 800 g', 'blomkål'], ['laksefileter à ca. 125 g', 'laksefileter'], ['4 bøffer af ca. 200 g', 'bøffer'], ['kylling ca. 1 kg', 'kylling'],
     ['2 x rugbrød', 'rugbrød'], ['bananer x 6', 'bananer'], ['saft af 1 citron', 'citron'], ['2 stk. à 200 g laks', 'laks'], ['Til servering: 200 g ris', 'ris'], ['Mel: 500 g', 'Mel'], ['æg: 10', 'æg'], ['Løg: 1 stort', 'Løg'], ['2 dl fløde eller 1 dl mælk', 'fløde'], ['et drys salt', 'salt'], ['saft af 2-3 citroner', 'citroner'], ['cola 6 x 33 cl', 'cola'], ['vitamin a', 'vitamin a'], ['olie til stegning', 'olie'], ['7-up', '7-up'], ['38% piskefløde', '38% piskefløde'], ['kaffe', 'kaffe'], ['20 g', '20 g']]) assert.equal(soegeord(t), v, t);
-  assert.equal(nemligAdresse('2 rødløg'), 'https://www.nemlig.com/?search=r%C3%B8dl%C3%B8g');
-  for (const t of ['æg', 'crème fraîche 18 %', "Ben & Jerry's", 'C&A? + #1']) assert.equal(new URL(nemligAdresse(t)).searchParams.get('search'), t);
+});
+
+test('kurvlink: varenummer og én pakke', () => {
+  assert.equal(kurvLink('5050406'), 'https://www.nemlig.com/basket?topup=external&skus=5050406-1');
+});
+
+const vare = (navn, maengde = '', note = '') => ({ navn, maengde, note });
+test('dele: varens navn, "salt og peber" og friske eller tørrede urter', () => {
+  assert.deepEqual(dele(vare('salt og peber')).map((d) => d.navn), ['salt', 'peber']);
+  assert.equal(dele(vare('hakkede tomater', '1 dåse')).length, 1);
+  assert.equal(dele(vare('timian', '4 stængler'))[0].urt, 'frisk');
+  assert.equal(dele(vare('timian', '1 tsk.'))[0].urt, 'tørret');
+  assert.equal(dele(vare('løg', '2 stk.'))[0].noegle, dele(vare('løg', '1 stk.'))[0].noegle);
+  assert.notEqual(dele(vare('timian', '1 tsk.'))[0].noegle, dele(vare('timian', '4 stængler'))[0].noegle);
+  assert.equal(dele({ navn: '1 l mælk', egen: true })[0].navn, 'mælk');
+});
+
+const KATALOG = [['1', 'Kålsalat m. gulerødder', '200 g'], ['2', 'Gulerødder', '2 kg'], ['3', 'Trøffelolie', '0,1 l'], ['4', 'Rapsolie', '1 l'], ['5', 'Timian', '50 g'], ['6', 'Timian', '15 g / Krydderi'], ['7', 'Koteletter af gris', '500 g'], ['8', 'Jasminris', '1 kg'], ['9', 'Grønne linser øko.', '400 g'], ['10', 'Iceberg salat', '1 stk.'], ['11', 'Blegselleri', '1 stk.'], ['12', 'Fraiche 9%', '250 g'], ['13', 'Creme fraiche 18%', '250 g'], ['14', 'Hakket oksekød 4-7%', '500 g'], ['15', 'Oksekød i tern', '600 g'], ['16', 'Tignanello Antinori', '0,75 l / rødvin'], ['17', 'Søde kartofler øko.', '500 g'], ['18', 'Haricots verts', '700 g / frost'], ['19', 'Bønner edamame', '400 g / Grøn Balance']];
+const top = (navn, maengde) => { const f = forslag(dele(vare(navn, maengde))[0], KATALOG); return [f.varer[0]?.[0], f.taet]; };
+test('forslag: bedste vare øverst, og ærligt når varen ikke findes', () => {
+  assert.deepEqual(top('gulerødder'), ['2', true]);
+  assert.deepEqual(top('olie'), ['4', true]);
+  assert.deepEqual(top('timian', '4 stængler'), ['5', true]);
+  assert.deepEqual(top('timian', '1 tsk.'), ['6', true]);
+  assert.deepEqual(top('ris'), ['8', true]);
+  assert.deepEqual(top('icebergsalat'), ['10', true]);
+  assert.deepEqual(top('bladselleri'), ['11', true]);
+  assert.deepEqual(top('creme fraiche'), ['13', true]);
+  assert.deepEqual(top('brune linser'), ['9', false]);
+  for (const n of ['xylofon', 'nori', 'constructor', '__proto__']) assert.deepEqual(top(n), [undefined, false], n);
+  assert.deepEqual(top('oksekød i tern'), ['15', true]);
+  assert.deepEqual(top('sødkartofler'), ['17', true]);
+  for (const n of ['sødkartofler i tern', 'Sødkartofler I TERN', 'SØDKARTOFLER I SKIVER']) assert.deepEqual(top(n), ['17', true], n);
+  assert.deepEqual(top('XYLOFON I TERN'), [undefined, false]);
+  assert.deepEqual(top('grønne bønner'), ['18', true]);
+  assert.deepEqual(top('stort løg'), top('løg'));
+});
+
+test('backup: valg af varer kommer med, og gamle filer kan stadig læses', () => {
+  const valg = { tofu: { id: '123', navn: 'Tofu', str: '200 g' } };
+  const nemlig = (tekst) => laesBackup(tekst, [], () => 'ny').nemlig;
+  assert.deepEqual(nemlig(lavBackup([], valg)), valg);
+  const gammel = JSON.parse(lavBackup([])); delete gammel.nemlig;
+  assert.deepEqual(nemlig(JSON.stringify(gammel)), {});
+  for (const d of [{ a: { id: 'x"><', navn: 'a', str: '' } }, { b: 5 }, []]) assert.throws(() => nemlig(JSON.stringify({ ...gammel, nemlig: d })), /beskadiget/);
 });

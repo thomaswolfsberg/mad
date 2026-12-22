@@ -1,10 +1,11 @@
-import { lavKladder, omregn, omregnTrin, lavVarer, laesVare, soegeord, nemligAdresse, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
+import { lavKladder, omregn, omregnTrin, lavVarer, laesVare, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
 import { laesBilleder } from './aflaes.js';
+import { dele, forslag, kurvLink } from './nemlig.js';
 import * as lager from './lager.js';
 
 const side = document.getElementById('side');
 const nytId = () => crypto.randomUUID();
-let opskrifter = [], liste = null, kladde = null;
+let opskrifter = [], liste = null, kladde = null, nemligValg = {};
 
 /* ---------- Småting ---------- */
 
@@ -77,9 +78,9 @@ function visOpskrifter() {
     sorteret.length > 0 && h('a', { class: 'knap', href: '#/vaelg' }, 'Vælg, hvad du skal lave'),
     h('section', { class: 'backup' },
       h('h2', {}, 'Backup'),
-      h('p', {}, 'Opskrifterne ligger kun på denne telefon. Gem en backupfil, så du kan hente dem ind igen.'),
+      h('p', {}, 'Opskrifterne og dine valg af varer hos nemlig ligger kun på denne telefon. Gem en backupfil, så du kan hente dem ind igen.'),
       h('div', { class: 'knapper' },
-        h('button', { class: 'let', type: 'button', disabled: !opskrifter.length, onclick: proev(gemBackup) }, 'Gem backup'),
+        h('button', { class: 'let', type: 'button', disabled: !opskrifter.length && !Object.keys(nemligValg).length, onclick: proev(gemBackup) }, 'Gem backup'),
         h('button', { class: 'let', type: 'button', onclick: () => hentFil.click() }, 'Hent backup'))));
 }
 
@@ -113,7 +114,7 @@ async function laes(filer) {
 }
 
 async function gemBackup() {
-  const fil = new Blob([lavBackup(opskrifter)], { type: 'application/json' });
+  const fil = new Blob([lavBackup(opskrifter, nemligValg)], { type: 'application/json' });
   const nu = new Date();
   const dato = [nu.getFullYear(), nu.getMonth() + 1, nu.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
   const url = URL.createObjectURL(fil);
@@ -123,12 +124,19 @@ async function gemBackup() {
 }
 
 async function hentBackup(fil) {
-  const { nye, uaendrede } = laesBackup(await fil.text(), opskrifter, nytId);
+  const { nye, uaendrede, nemlig } = laesBackup(await fil.text(), opskrifter, nytId);
+  // Valg, der allerede er på telefonen, bliver stående.
+  const nyeValg = Object.keys(nemlig).filter((k) => !Object.hasOwn(nemligValg, k)).length;
   await lager.gemOpskrifter(nye);
   opskrifter = await lager.hentOpskrifter();
+  if (nyeValg) {
+    const samlet = { ...nemlig, ...nemligValg };
+    await lager.gem('nemlig', samlet);
+    nemligValg = samlet;
+  }
   tegn();
   const n = (t) => `${t} ${t === 1 ? 'opskrift' : 'opskrifter'}`;
-  besked(`${n(nye.length)} hentet ind.${uaendrede ? ` ${n(uaendrede)} havde du allerede.` : ''}`);
+  besked(`${n(nye.length)} hentet ind.${uaendrede ? ` ${n(uaendrede)} havde du allerede.` : ''}${nyeValg ? ` ${nyeValg} valg af varer hentet ind.` : ''}`);
 }
 
 /* ---------- Én opskrift ---------- */
@@ -351,11 +359,80 @@ function visListe() {
           v.hakket = boks.checked;
           try { await lager.gem('liste', liste); } catch (e) { v.hakket = boks.checked = !boks.checked; throw new Error('Kunne ikke gemme på telefonen.'); }
         }) });
+        const d = dele(v);
         return h('li', {}, h('label', {}, boks, h('span', { class: 'vare' }, v.maengde && h('b', {}, v.maengde), v.maengde ? ' ' : '', v.navn, v.note && h('small', {}, v.note))),
-          h('a', { class: 'nemlig', href: nemligAdresse(v.navn), target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Søg efter ${soegeord(v.navn)} på nemlig.com` }, 'nemlig.com'));
+          h('div', { class: 'nemlig' }, d.map((x) => kurvKnap(v, x, d.length > 1))), d.map((x) => skiftKnap(v, x)));
       })));
     }) : h('p', { class: 'tom' }, 'Listen er tom.'),
     opskrifter.length > 0 && h('a', { class: 'knap', href: '#/vaelg' }, varer.length ? 'Lav ny liste fra opskrifter' : 'Lav liste fra opskrifter'));
+}
+
+/* ---------- Læg en vare i kurven hos nemlig.com ---------- */
+
+let katalog;
+const hentKatalog = () => {
+  katalog ||= fetch('varer.json').then((r) => { if (!r.ok) throw new Error(); return r.json(); });
+  katalog.catch(() => { katalog = null; });
+  return katalog.catch(() => { throw new Error('Varekataloget kunne ikke hentes. Prøv igen, når du har net.'); });
+};
+
+const valgtVare = (del) => Object.hasOwn(nemligValg, del.noegle) && nemligValg[del.noegle];
+
+// Et tryk lægger den valgte vare i kurven. Er der ikke valgt en vare endnu, vises forslagene først.
+function kurvKnap(v, del, flere) {
+  const valgt = valgtVare(del);
+  const tekst = flere ? `${del.navn} i kurv` : 'Læg i kurv';
+  return valgt
+    ? h('a', { href: kurvLink(valgt.id), target: '_blank', rel: 'noopener noreferrer', 'aria-label': `${tekst}: ${valgt.navn}` }, tekst)
+    : h('button', { type: 'button', 'aria-label': `${tekst}: vælg vare til ${del.navn}`, onclick: enGang(() => vaelgVare(v, del)) }, tekst);
+}
+
+function skiftKnap(v, del) {
+  const valgt = valgtVare(del);
+  return valgt && h('div', { class: 'valgt' }, h('span', {}, [valgt.navn, valgt.str.split(' / ')[0]].filter(Boolean).join(', ')),
+    h('button', { type: 'button', 'aria-label': `Skift ${valgt.navn} til en anden vare`, onclick: enGang(() => vaelgVare(v, del, valgt)) }, 'Skift'));
+}
+
+// Et dobbelttryk må ikke ramme det, der dukker op under fingeren, når vinduet åbner eller lukker.
+let rolig = 0, sidst = [0, 0], maal = null;
+const vent = () => { rolig = performance.now() + 500; };
+document.addEventListener('click', (e) => {
+  const sammeSted = Math.hypot(e.clientX - sidst[0], e.clientY - sidst[1]) < 40;
+  // Et tryk på en vares navn giver selv et klik mere på dens felt. Det er ikke et dobbelttryk.
+  const fraNavnet = [...(e.target.labels || [])].some((l) => l.contains(maal));
+  if (e.detail && sammeSted && !fraNavnet && performance.now() < rolig) { e.preventDefault(); e.stopPropagation(); return; }
+  sidst = [e.clientX, e.clientY];
+  maal = e.target;
+}, true);
+
+async function vaelgVare(v, del, valgt) {
+  const k = await hentKatalog();
+  const { taet, varer: fundet } = forslag(del, k.varer);
+  const gem = proev(async (x) => {
+    const nye = { ...nemligValg, [del.noegle]: x };
+    await lager.gem('nemlig', nye);
+    nemligValg = nye;
+    gentegn();
+  });
+  const oenske = [v.maengde, v.navn].filter(Boolean).join(' ');
+  const d = h('dialog', { class: 'varevalg', onclose: () => d.remove() },
+    h('h2', {}, fundet.length ? `Vælg vare til ${oenske}` : oenske),
+    fundet.length > 0 && !taet && h('p', { class: 'obs' }, `Jeg fandt ikke "${del.navn}" i kataloget. Her er det, der ligner mest.`),
+    fundet.length
+      ? h('p', { class: 'hjaelp' }, valgt ? 'Dit nye valg huskes. Tryk bagefter på "Læg i kurv".' : 'Den, du trykker på, lægges i kurven med 1 pakke. Har du allerede flere af den i kurven, ændres antallet til 1. Valget huskes til næste gang.')
+      : h('p', {}, 'Jeg fandt ingen god vare i kataloget. Find den selv hos nemlig.'),
+    fundet.length > 0 && h('ul', {}, fundet.map(([id, navn, str]) => {
+      const indhold = [h('strong', {}, navn), h('span', {}, str), valgt && valgt.id === id && h('em', {}, 'Valgt nu')];
+      const vaelg = () => { gem({ id, navn, str }); d.close(); vent(); };
+      return h('li', {}, valgt
+        ? h('button', { class: 'kort', type: 'button', onclick: vaelg }, indhold)
+        : h('a', { class: 'kort', href: kurvLink(id), target: '_blank', rel: 'noopener noreferrer', onclick: vaelg }, indhold));
+    })),
+    h('p', { class: 'hjaelp' }, `Varerne er fra ${k.hentet.split('-').reverse().map(Number).join('.')} og kan være ændret siden.`),
+    h('button', { class: 'let stor', type: 'button', onclick: () => { d.close(); vent(); } }, !fundet.length ? 'Luk' : valgt ? 'Annuller' : 'Ingen af dem'));
+  document.body.append(d);
+  d.showModal();
+  vent();
 }
 
 /* ---------- Skift mellem sider ---------- */
@@ -379,7 +456,8 @@ function tegn() {
 }
 
 async function hentAlt() {
-  [opskrifter, liste, kladde] = await Promise.all([lager.hentOpskrifter(), lager.hent('liste'), lager.hent('kladde')]);
+  [opskrifter, liste, kladde, nemligValg] = await Promise.all([lager.hentOpskrifter(), lager.hent('liste'), lager.hent('kladde'), lager.hent('nemlig')]);
+  nemligValg ||= {};
   liste ||= null;
   kladde ||= null;
 }
