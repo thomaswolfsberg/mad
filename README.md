@@ -1,4 +1,4 @@
-# mad-app
+# mad
 
 Hjemmeside til telefonen, der samler opskrifter ud fra screenshots og laver en indkøbsliste.
 

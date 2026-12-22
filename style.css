@@ -36,8 +36,6 @@ button.let { background: var(--flade); color: var(--kaal); border-color: #b99bb0
 .kort { display: block; background: var(--flade); border: 1px solid var(--streg); border-radius: 10px; padding: 14px 16px; color: inherit; text-decoration: none; }
 .kort strong, .kort > span { display: block; }
 .kort > span { color: var(--svag); font-size: .92rem; }
-.kladde { background: var(--gul); border-color: var(--gul-streg); }
-.kladde > span { color: inherit; }
 .opskrifter { margin-top: 18px; display: grid; gap: 10px; }
 .tom { color: var(--svag); margin: 20px 0; }
 .backup { margin-top: 44px; border-top: 1px solid var(--streg); }
@@ -66,9 +64,6 @@ textarea { display: block; resize: none; overflow: hidden; }
 .fjern { width: 48px; padding: 0; background: none; border-color: transparent; color: var(--svag); font-size: 1.5rem; font-weight: 400; }
 .tvivl { background: var(--gul); border-left: 4px solid var(--gul-streg); border-radius: 8px; padding: 8px; }
 .afgoer p { margin: 8px 4px 0; }
-details { margin-top: 28px; color: var(--svag); }
-summary { min-height: 48px; padding: 12px 0; cursor: pointer; }
-details li { padding: 4px 0; user-select: text; }
 
 .vaelg { display: grid; gap: 10px; }
 .vaelg label { display: flex; gap: 14px; align-items: center; margin: 0; min-height: 32px; }
@@ -89,7 +84,8 @@ input[type=checkbox] { flex: none; width: 28px; height: 28px; margin: 0; accent-
 #faner a { flex: 1; text-align: center; padding: 17px 8px; text-decoration: none; color: var(--svag); border-top: 3px solid transparent; }
 #faner a[aria-current] { color: var(--kaal); font-weight: 700; border-color: var(--kaal); }
 
-#besked { position: fixed; left: 16px; right: 16px; bottom: 80px; max-width: 608px; margin: 0 auto; padding: 14px 16px; border-radius: 10px; background: var(--tekst); color: #fff; visibility: hidden; opacity: 0; transition: opacity .15s; z-index: 2; }
+#besked { position: fixed; left: 16px; right: 16px; bottom: 80px; max-width: 608px; margin: 0 auto; padding: 14px 16px; border-radius: 10px; background: var(--tekst); color: #fff; visibility: hidden; opacity: 0; transition: opacity .15s; z-index: 2; pointer-events: none; }
+#faner[hidden] + #besked { bottom: 16px; }
 #besked.vis { visibility: visible; opacity: 1; }
 #besked.fejl { background: var(--fejl); }
 dialog { border: 0; border-radius: 14px; padding: 20px; width: min(92vw, 420px); color: inherit; }

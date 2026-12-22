@@ -59,7 +59,6 @@ const enGang = (f) => {
   });
 };
 
-const gaa = (sti) => { if (location.hash === sti) tegn(); else location.hash = sti; };
 const erstat = (sti) => { history.replaceState(null, '', sti); tegn(); scrollTo(0, 0); };
 
 /* ---------- Opskrifter ---------- */
@@ -70,9 +69,8 @@ function visOpskrifter() {
   const sorteret = [...opskrifter].sort((a, b) => a.navn.localeCompare(b.navn, 'da'));
   saet(
     h('header', {}, h('h1', {}, 'Opskrifter')),
-    ugemt() && h('a', { class: 'kort kladde', href: '#/ret' }, h('strong', {}, kladde.navn || 'Opskrift uden navn'), h('span', {}, 'Ikke gemt endnu. Tryk for at fortsætte.')),
     vaelg, hentFil,
-    h('button', { class: 'stor', type: 'button', onclick: proev(async () => { if (await maaErstatteKladde()) vaelg.click(); }) }, 'Ny opskrift fra screenshots'),
+    h('button', { class: 'stor', type: 'button', onclick: () => vaelg.click() }, 'Ny opskrift fra screenshots'),
     sorteret.length
       ? h('ul', { class: 'opskrifter' }, sorteret.map((o) => h('li', {}, h('a', { class: 'kort', href: `#/opskrift/${o.id}` }, h('strong', {}, o.navn), h('span', {}, portionstekst(o.portioner))))))
       : h('p', { class: 'tom' }, 'Vælg alle de screenshots, der hører til samme opskrift. Appen læser dem og samler dem til én opskrift.'),
@@ -86,13 +84,6 @@ function visOpskrifter() {
 }
 
 const portionstekst = (n) => `${skrivTal(n)} ${n === 1 ? 'portion' : 'portioner'}`;
-
-// En gemt opskrift, der er åbnet for at blive rettet, tæller først, når noget er ændret.
-const ugemt = () => !!kladde && (!kladde.id || kladde.aendret);
-
-async function maaErstatteKladde() {
-  return !ugemt() || spoerg('Du har en opskrift, der ikke er gemt. Den bliver slettet, hvis du begynder på en ny.', 'Begynd på en ny');
-}
 
 async function laes(filer) {
   // Galleriet kan levere billederne i tilfældig rækkefølge.
@@ -108,10 +99,11 @@ async function laes(filer) {
       maaler.value = nr ? (nr - 1 + andel) / filer.length : 0;
     });
     const k = lavKladde(billeder);
-    kladde = { id: null, ...k };
+    kladde = { navn: k.navn, portioner: k.portioner, tjekPortioner: k.tjekPortioner, ingredienser: k.ingredienser, trin: k.trin };
     await lager.gem('kladde', kladde);
     if (!k.ingredienser.length && !k.trin.length) besked('Jeg kunne ikke finde ingredienser eller fremgangsmåde på billederne.', true);
-    gaa('#/ret');
+    tegn();
+    scrollTo(0, 0);
   } finally {
     d.close();
     d.remove();
@@ -154,14 +146,14 @@ function visOpskrift(id) {
         if (!(await spoerg(`Slet "${o.navn}"? Det kan ikke fortrydes.`, 'Slet'))) return;
         await lager.sletOpskrift(o.id);
         opskrifter = opskrifter.filter((x) => x.id !== o.id);
-        if (kladde && kladde.id === o.id) await lukKladde();
         erstat('#/');
       }) }, 'Slet'),
-      h('button', { class: 'let', type: 'button', onclick: proev(async () => {
-        if (ugemt() && kladde.id !== o.id && !(await spoerg('Du har en opskrift, der ikke er gemt. Den bliver slettet, hvis du retter denne.', 'Ret denne'))) return;
-        if (!ugemt() || kladde.id !== o.id) kladde = { ...structuredClone(o), udeladt: [], tjekPortioner: false };
-        await lager.gem('kladde', kladde);
-        gaa('#/ret');
+      h('button', { class: 'let', type: 'button', onclick: enGang(async () => {
+        const k = { ...structuredClone(o), tjekPortioner: false };
+        await lager.gem('kladde', k);
+        kladde = k;
+        tegn();
+        scrollTo(0, 0);
       }) }, 'Ret')));
 }
 
@@ -169,7 +161,7 @@ function visOpskrift(id) {
 
 let gemUr;
 function kladdeAendret() {
-  kladde.aendret = true;
+  document.getElementById('besked').className = '';
   clearTimeout(gemUr);
   gemUr = setTimeout(gemKladdeNu, 150);
 }
@@ -181,7 +173,6 @@ function gemKladdeNu() {
 
 function visRet() {
   const k = kladde;
-  if (!k) return erstat('#/');
   const tvivl = [...k.ingredienser, ...k.trin].filter((x) => x.tvivl).length;
 
   const felt = (liste, x) => {
@@ -200,8 +191,7 @@ function visRet() {
   const redigerbar = (liste, type, knap) => h('div', {},
     h('ul', { class: 'rediger' }, liste.map((x) => felt(liste, x))),
     h('div', { class: 'knapper' },
-      h('button', { class: 'let', type: 'button', onclick: () => tilfoej(liste, type) }, knap),
-      h('button', { class: 'let', type: 'button', onclick: () => tilfoej(liste, 'overskrift') }, 'Tilføj overskrift')));
+      h('button', { class: 'let', type: 'button', onclick: () => tilfoej(liste, type) }, knap)));
   const tilfoej = (liste, type) => {
     const x = { type, tekst: '' };
     liste.push(x);
@@ -216,16 +206,15 @@ function visRet() {
     oninput: () => { k.portioner = portioner.value; k.tjekPortioner = false; kladdeAendret(); } });
 
   saet(
-    h('header', {}, h('a', { class: 'tilbage', href: k.id ? `#/opskrift/${k.id}` : '#/' }, 'Tilbage'), h('h1', {}, 'Se og ret')),
+    h('header', {}, h('h1', {}, 'Se og ret')),
     tvivl > 0 && h('p', { class: 'obs' }, tvivl === 1 ? 'Der er 1 gul linje, jeg er i tvivl om.' : `Der er ${tvivl} gule linjer, jeg er i tvivl om.`),
     h('label', { htmlFor: 'navn' }, 'Navn'), navn,
-    !k.navn && !k.id && h('p', { class: 'hjaelp' }, 'Navnet fandt jeg ikke på billederne.'),
+    !k.navn && h('p', { class: 'hjaelp' }, 'Navnet fandt jeg ikke på billederne.'),
     h('label', { htmlFor: 'portioner' }, 'Antal portioner'), portioner,
     k.tjekPortioner && h('p', { class: 'hjaelp gul' }, 'Tjek, at antallet passer. Jeg er i tvivl.'),
-    !k.portioner && !k.id && h('p', { class: 'hjaelp' }, 'Antallet fandt jeg ikke på billederne.'),
+    !k.portioner && h('p', { class: 'hjaelp' }, 'Antallet fandt jeg ikke på billederne.'),
     h('h2', {}, 'Ingredienser'), redigerbar(k.ingredienser, 'vare', 'Tilføj ingrediens'),
     h('h2', {}, 'Fremgangsmåde'), redigerbar(k.trin, 'trin', 'Tilføj trin'),
-    k.udeladt && k.udeladt.length > 0 && h('details', {}, h('summary', {}, `Tekst på billederne, der ikke kom med (${k.udeladt.length})`), h('ul', {}, k.udeladt.map((t) => h('li', {}, t)))),
     h('div', { class: 'knapper bund' },
       h('button', { class: 'let', type: 'button', onclick: proev(async () => {
         if (!(await spoerg(k.id ? 'Drop rettelserne? Opskriften bliver, som den var.' : 'Drop opskriften? Den er ikke gemt.', 'Drop', 'Bliv her'))) return;
@@ -299,7 +288,6 @@ async function lavListe() {
   }
   const valg = opskrifter.filter((o) => valgt.has(o.id)).map((o) => ({ opskrift: o, portioner: valgt.get(o.id) }));
   const ny = {
-    retter: valg.map((v) => ({ navn: v.opskrift.navn, portioner: v.portioner })),
     varer: [...lavVarer(valg).map((v) => ({ id: nytId(), ...v, hakket: false, egen: false })), ...egne],
   };
   await lager.gem('liste', ny);
@@ -317,27 +305,22 @@ function visListe() {
     const tekst = felt.value.trim();
     if (!tekst) return;
     const v = laesVare(tekst);
-    const ny = liste ? structuredClone(liste) : { retter: [], varer: [] };
+    const ny = liste ? structuredClone(liste) : { varer: [] };
     ny.varer.push({ id: nytId(), navn: tekst, maengde: '', note: '', afdeling: findAfdeling(v.navn, v.enhed, v.note), hakket: false, egen: true });
     await lager.gem('liste', ny);
     liste = ny;
     gentegn();
     document.getElementById('egen').focus({ preventScroll: true });
   });
-  const taeller = h('p', {}, '');
-  const tael = () => { taeller.textContent = varer.length ? `${varer.filter((v) => v.hakket).length} af ${varer.length} hakket af` : ''; };
-  tael();
   saet(
-    h('header', {}, h('h1', {}, 'Indkøbsliste'),
-      liste && liste.retter.length > 0 && h('p', {}, liste.retter.map((r) => `${r.navn} (${portionstekst(r.portioner)})`).join(', ')), taeller),
+    h('header', {}, h('h1', {}, 'Indkøbsliste')),
     h('form', { class: 'egen', onsubmit: (e) => { e.preventDefault(); tilfoej(); } }, h('label', { htmlFor: 'egen' }, 'Tilføj en vare'), h('div', { class: 'raekke' }, felt, h('button', { type: 'submit' }, 'Tilføj'))),
     varer.length ? AFDELINGER.map((afd) => {
       const her = varer.filter((v) => v.afdeling === afd);
       return her.length > 0 && h('section', { class: 'afdeling' }, h('h2', {}, afd), h('ul', { class: 'varer' }, her.map((v) => {
         const boks = h('input', { type: 'checkbox', checked: v.hakket, onchange: proev(async () => {
           v.hakket = boks.checked;
-          tael();
-          try { await lager.gem('liste', liste); } catch (e) { v.hakket = boks.checked = !boks.checked; tael(); throw new Error('Kunne ikke gemme på telefonen.'); }
+          try { await lager.gem('liste', liste); } catch (e) { v.hakket = boks.checked = !boks.checked; throw new Error('Kunne ikke gemme på telefonen.'); }
         }) });
         return h('li', {}, h('label', {}, boks, h('span', { class: 'vare' }, v.maengde && h('b', {}, v.maengde), v.maengde ? ' ' : '', v.navn, v.note && h('small', {}, v.note))));
       })));
@@ -351,8 +334,10 @@ function tegn() {
   if (gemUr) gemKladdeNu();
   const [, navn = '', id] = location.hash.split('/');
   side.replaceChildren();
-  if (navn === 'opskrift') visOpskrift(id);
-  else if (navn === 'ret') visRet();
+  // En læst opskrift skal gemmes eller droppes, før resten af appen kan bruges, så den ikke går tabt.
+  document.getElementById('faner').hidden = !!kladde;
+  if (kladde) visRet();
+  else if (navn === 'opskrift') visOpskrift(id);
   else if (navn === 'vaelg') visVaelg();
   else if (navn === 'liste') visListe();
   else visOpskrifter();
@@ -368,7 +353,7 @@ async function hentAlt() {
   kladde ||= null;
 }
 
-addEventListener('hashchange', () => { tegn(); scrollTo(0, 0); });
+addEventListener('hashchange', () => { document.querySelectorAll('dialog:not(.laeser)').forEach((d) => d.close('nej')); tegn(); scrollTo(0, 0); });
 document.addEventListener('visibilitychange', () => { if (document.hidden && gemUr) gemKladdeNu(); });
 
 hentAlt().then(tegn, () => {

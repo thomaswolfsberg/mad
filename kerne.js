@@ -312,13 +312,10 @@ const TAETHED = 9; // tilladt højdeforskel mellem samme linje på to billeder (
 
 export function klargoer(billede) {
   const s = 1000 / billede.bredde;
-  const tabt = [];
   const behold = (l) => {
     // Telefonens statuslinje: øverst på billedet og med klokkeslæt eller ulæselige tegn.
     const status = l.y0 < 85 && !laesVare(l.tekst).enhed && (/^\D{0,3}\d{1,2}[.:]\d{2}/.test(l.raa) || l.konf < 35);
-    if (!status && !RE_ADRESSE.test(l.raa)) return true;
-    tabt.push(l.raa);
-    return false;
+    return !status && !RE_ADRESSE.test(l.raa);
   };
   const linjer = billede.linjer
     .map((l) => ({ raa: l.tekst.trim(), tekst: ret(l.tekst), konf: l.konf, x: l.x0 * s, y0: l.y0 * s, y1: l.y1 * s, skaerm: l.y0 * s, portioner: l.portioner, broek: l.broek, kant: l.y0 * s < 12 || l.y1 * s > billede.hoejde * s - 12 }))
@@ -336,7 +333,7 @@ export function klargoer(billede) {
       Object.assign(f, { raa: `${v.raa} ${h.raa}`, tekst: ret(`${v.raa} ${h.raa}`), x: v.x, konf: Math.min(v.konf, h.konf), y0: Math.min(v.y0, h.y0), y1: Math.max(v.y1, h.y1), portioner: v.portioner || h.portioner, kant: f.kant || l.kant, broek: f.broek || l.broek });
     } else ud.push({ ...l });
   }
-  return { linjer: ud, tabt };
+  return ud;
 }
 
 const erIndhold = (l) => l.konf >= 60 && bogstaver(l.tekst) >= 2;
@@ -344,7 +341,7 @@ const erIndhold = (l) => l.konf >= 60 && bogstaver(l.tekst) >= 2;
 function findOverlap(a, b) {
   const forsoeg = new Set();
   let bedst = null;
-  for (const p of a.linjer) for (const q of b.linjer) {
+  for (const p of a) for (const q of b) {
     if (bogstaver(p.tekst) < 3 || !ligner(p.tekst, q.tekst)) continue;
     const dy = p.y0 - q.y0;
     const rundet = Math.round(dy / 4);
@@ -357,8 +354,8 @@ function findOverlap(a, b) {
 }
 
 function proevForskydning(a, b, dy) {
-  const A = a.linjer;
-  const B = b.linjer.map((l) => ({ ...l, y0: l.y0 + dy, y1: l.y1 + dy }));
+  const A = a;
+  const B = b.map((l) => ({ ...l, y0: l.y0 + dy, y1: l.y1 + dy }));
   const hoejde = (p, q) => Math.abs(q.y0 - p.y0) <= TAETHED;
   const par = [];
   for (const p of A) {
@@ -379,7 +376,6 @@ function proevForskydning(a, b, dy) {
   const uenige = (L) => i(L).filter((l) => !brugt.has(l) && erIndhold(l)).length;
   if (Math.max(uenige(A), uenige(B)) > 0.34 * par.length) return null;
 
-  const tabt = [];
   // En fast menu står samme sted på begge skærme, uanset hvor langt der er rullet.
   const erMenu = (l, andre) => andre.some((o) => Math.abs(o.skaerm - l.skaerm) <= TAETHED && ligner(o.tekst, l.tekst));
   // Uden for det fælles stykke fortsætter kun det ene billede. Det andet må kun have menuer eller afskårne linjer dér.
@@ -395,17 +391,15 @@ function proevForskydning(a, b, dy) {
       && (bogstaver(k.tekst) <= 3 || k.y1 - k.y0 < 0.75 * normal)
       && (k.konf < 70 || k.y1 - k.y0 < 0.5 * normal || (hel && enkel(hel.tekst).startsWith(enkel(k.tekst).slice(0, 2)))));
     for (const k of kasser) {
-      if (erMenu(k, andre)) { tabt.push(k.raa); continue; }
+      if (erMenu(k, andre)) continue;
       const nr = ud.findIndex((l) => hoejde(k, l));
       if (nr >= 0 && ligner(k.tekst, ud[nr].tekst)) continue;
-      if (!erIndhold(k)) { tabt.push(k.raa); continue; }
+      if (!erIndhold(k)) continue;
       const lighed = nr < 0 ? 0 : 1 - afstand(enkel(k.tekst), enkel(ud[nr].tekst)) / Math.max(enkel(k.tekst).length, enkel(ud[nr].tekst).length);
       const titel = RE_ING.test(k.tekst) || RE_FREM.test(k.tekst);
       if (lighed < 0.5 || titel || !(harMaengde(k.tekst) || enkel(k.tekst).length >= 25 || lighed >= 0.8)) {
         if (titel || !afskaaret(k, nr < 0 ? null : ud[nr])) return null;
-        tabt.push(k.raa);
-      } else if (enkel(k.tekst).length >= 25 && cifre(k.tekst) === cifre(ud[nr].tekst)) tabt.push(k.raa);
-      else ud[nr] = { ...ud[nr], uens: k.tekst };
+      } else if (enkel(k.tekst).length < 25 || cifre(k.tekst) !== cifre(ud[nr].tekst)) ud[nr] = { ...ud[nr], uens: k.tekst };
     }
     return ud;
   };
@@ -428,7 +422,7 @@ function proevForskydning(a, b, dy) {
     else if (erIndhold(l) && !ligner(anden.tekst, l.tekst)) anden.uens = anden.uens || l.tekst;
   }
   midte.sort((x, y) => x.y0 - y.y0);
-  return { point, linjer: [...start, ...midte, ...slut], tabt: [...a.tabt, ...b.tabt, ...tabt] };
+  return { point, linjer: [...start, ...midte, ...slut] };
 }
 
 export function samlBilleder(billeder) {
@@ -440,7 +434,7 @@ export function samlBilleder(billeder) {
       if (o && (!bedst || o.point > bedst.o.point)) bedst = { i, j, o };
     }
     if (!bedst) return dele;
-    dele[bedst.i] = { linjer: bedst.o.linjer, tabt: bedst.o.tabt };
+    dele[bedst.i] = bedst.o.linjer;
     dele.splice(bedst.j, 1);
   }
 }
@@ -467,13 +461,15 @@ const portionsInterval = (t) => { const m = t.match(/^(?:til\s+)?(\d{1,2})\s*(?:
 // "1 dl ris pr. person" og "½ portion pizzadej" er varer og ikke antallet af portioner.
 const erPortionsvare = (l) => !l.portioner && harMaengde(l.tekst) && !laesPortioner(l.tekst) && /\p{L}{3}/u.test(laesVare(l.tekst).navn.replace(/portion(er)?|person(er)?|\bpers\b|antal|til/giu, ''));
 
+const usikkerTekst = (l) => (l.kant ? 'Linjen er skåret over på billedet. Ret eller fjern den.' : 'Læst usikkert. Se efter på dit billede.');
+
 const median = (a) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0);
 const erStore = (t) => bogstaver(t) >= 3 && t === t.toUpperCase() && !/\d/.test(t);
 export const harMaengde = (t) => !RE_TRIN.test(t) && t.length < 70 && laesVare(t).min !== null;
 
 // "Forberedelse" og "Tilberedning" bruges både som overskrift og om tid ("Forberedelse: 15 min").
 // Kommer der ingredienser lige efter, var det en oplysning om tid.
-function findOverskrifter(linjer, udeladt) {
+function findOverskrifter(linjer) {
   const L = [], type = [];
   const erTid = (l) => RE_RENTID.test(l.tekst) || RE_TID.test(l.tekst) || /^(forberedelse|tilberedning)\s*:?$/i.test(l.tekst);
   let iTrin = false;
@@ -483,7 +479,7 @@ function findOverskrifter(linjer, udeladt) {
       const n = linjer.slice(i + 1).find((x) => !erTid(x) && !RE_PORTION.test(x.tekst));
       if (t !== 'trin' || !n || RE_ING.test(n.tekst) || (harMaengde(n.tekst) && n.tekst.length < 45)) {
         // Et afsluttende "Forberedelse" uden noget efter er stadig en overskrift.
-        if (t !== 'trin' || n) { udeladt.push(l.raa); return; }
+        if (t !== 'trin' || n) return;
       }
     }
     if (t === 'trin') iTrin = true; else if (t) iTrin = false;
@@ -495,7 +491,7 @@ function findOverskrifter(linjer, udeladt) {
     const m = l.tekst.match(t === 'ing' ? RE_ING : RE_FREM);
     const rest = l.tekst.slice(m[1].length).replace(/^\s*[:,–-]?\s*/, '');
     if (!bogstaver(rest) || laesPortioner(l.tekst) || laesPortioner(rest.replace(/^\(|\)$/g, '')) || portionsInterval(rest)) return;
-    if (RE_RENTID.test(rest.replace(/^\(|\)$/g, ''))) { udeladt.push(l.raa); return; }
+    if (RE_RENTID.test(rest.replace(/^\(|\)$/g, ''))) return;
     const del = rest.match(/^(?:til|for)\s+(?!\d)(.+?):?$/i);
     const dele = del ? [`Til ${del[1]}`] : t === 'ing' ? rest.split(/,\s+(?=[\d½¼¾⅓⅔⅛])/) : [rest];
     for (const tekst of dele) { L.push({ ...l, tekst, raa: tekst, portioner: undefined, overskrift: !!del }); type.push(null); }
@@ -503,9 +499,9 @@ function findOverskrifter(linjer, udeladt) {
   return [L, type];
 }
 
-function tolkDel(del, nr, alle) {
-  const r = { navn: '', portioner: null, tjekPortioner: false, ingredienser: [], trin: [], udeladt: [...del.tabt] };
-  const [L, type] = findOverskrifter(del.linjer, r.udeladt);
+function tolkDel(linjer, nr, alle) {
+  const r = { navn: '', portioner: null, tjekPortioner: false, ingredienser: [], trin: [] };
+  const [L, type] = findOverskrifter(linjer);
   const foerste = type.findIndex(Boolean);
   const indledning = foerste < 0 ? L.length : foerste;
 
@@ -559,7 +555,7 @@ function tolkDel(del, nr, alle) {
   }
   for (const l of foer) {
     const p = laesPortioner(l.tekst) || l.portioner || portionsInterval(l.tekst);
-    if (p) { if (!r.portioner) r.tjekPortioner = !laesPortioner(l.tekst); r.portioner = r.portioner || p; } else if (!r.navn.includes(l.tekst) && !r.ingredienser.concat(r.trin).some((x) => x.tekst === l.tekst)) r.udeladt.push(l.raa);
+    if (p) { if (!r.portioner) r.tjekPortioner = !laesPortioner(l.tekst); r.portioner = r.portioner || p; }
   }
 
   const ing = [], trin = [];
@@ -569,26 +565,22 @@ function tolkDel(del, nr, alle) {
       tilstand = type[i];
       const p = laesPortioner(l.tekst);
       if (p && !r.portioner) r.portioner = p;
-      if (tilstand === 'stop') r.udeladt.push(l.raa);
       return;
     }
     if (tilstand !== 'trin' && RE_PORTION.test(l.tekst) && l.tekst.length < 40 && !erPortionsvare(l)) {
       const p = laesPortioner(l.tekst) || l.portioner || portionsInterval(l.tekst);
       if (p && !r.portioner) { r.portioner = p; r.tjekPortioner = !laesPortioner(l.tekst); }
-      if (!p) r.udeladt.push(l.raa);
       return;
     }
     if (tilstand === 'ing' && RE_TRIN.test(l.tekst) && (l.tekst.length > 20 || /^\d+\s?[.):]\s*\p{Lu}\p{L}+\s/u.test(l.tekst))) tilstand = 'trin';
     if (tilstand === 'ing') ing.push(l);
     else if (tilstand === 'trin') trin.push(l);
-    else r.udeladt.push(l.raa);
   });
 
-  // Kun afskårne linjer ved billedets kant udelades. Andre dårligt læste linjer vises, så intet forsvinder.
-  const ulaeselig = (l) => l.konf < 35 && !harMaengde(l.tekst) && (l.kant || bogstaver(l.tekst) < 3);
+  // Dårligt læste linjer vises med gult, så intet forsvinder. Kun rester uden ord udelades.
+  const ulaeselig = (l) => l.konf < 35 && !harMaengde(l.tekst) && bogstaver(l.tekst) < 3;
   tolkIngredienser(ing.filter((l) => !ulaeselig(l)), r, nr);
   tolkTrin(trin.filter((l) => !ulaeselig(l)), r, nr);
-  for (const l of [...ing, ...trin]) if (ulaeselig(l)) r.udeladt.push(l.raa);
   return r;
 }
 
@@ -603,7 +595,7 @@ function tolkIngredienser(L, r, nr) {
     const t = l.tekst, gab = i ? afst[i - 1] : Infinity;
     if (l.overskrift) { r.ingredienser.push({ type: 'overskrift', tekst: t, del: nr }); return; }
     const alene = /\d|[½¼¾⅓⅔⅛]/.test(t) && !harMaengde(t) && (!bogstaver(t) || new RegExp(`^${TAL}\\s*\\p{L}+\\.?$`, 'u').test(t) && !!findEnhed(t.replace(/^[^\p{L}]+/u, '')));
-    if (!bogstaver(t) && !(alene && l.konf >= 60)) { if (t) r.udeladt.push(l.raa); return; }
+    if (!bogstaver(t) && !(alene && l.konf >= 60)) return;
     const forrige = r.ingredienser[r.ingredienser.length - 1];
     if (!harMaengde(t)) {
       const naesteMed = L[i + 1] && harMaengde(L[i + 1].tekst);
@@ -613,7 +605,7 @@ function tolkIngredienser(L, r, nr) {
         r.ingredienser.push({ type: 'vare', tekst: t, del: nr, tvivl: { slags: 'laest', tekst: 'Er det en ingrediens? Hvis det er en overskrift, så fjern linjen.' } });
         return;
       }
-      if (overskrift) { r.ingredienser.push({ type: 'overskrift', tekst: t.replace(/:$/, ''), del: nr }); return; }
+      if (overskrift) { r.ingredienser.push({ type: 'overskrift', tekst: t.replace(/:$/, ''), del: nr, ...(l.konf < 60 && { tvivl: { slags: 'laest', tekst: usikkerTekst(l) } }) }); return; }
       // En lang vare, der er brudt over to linjer, står tættere end to varer.
       if (forrige && forrige.type === 'vare' && /^[\p{Ll}(]/u.test(t) && normal > 0 && gab < 0.7 * normal) { forrige.tekst += ' ' + t; return; }
     }
@@ -625,7 +617,7 @@ function tolkIngredienser(L, r, nr) {
     else if (l.uens) raekke.tvivl = { slags: 'laest', tekst: `Læst forskelligt på to billeder. Det andet sted står: "${l.uens}"` };
     else if (alene) raekke.tvivl = { slags: 'laest', tekst: 'Mængden står alene. Skriv varen her, eller fjern linjen.' };
     else if (l.gaet) raekke.tvivl = { slags: 'laest', tekst: 'Hører denne linje med i opskriften?' };
-    else if (usikker) raekke.tvivl = { slags: 'laest', tekst: 'Læst usikkert. Se efter på dit billede.' };
+    else if (usikker) raekke.tvivl = { slags: 'laest', tekst: usikkerTekst(l) };
     r.ingredienser.push(raekke);
   });
 }
@@ -644,7 +636,7 @@ function tolkTrin(L, r, nr) {
     if (/^(?:trin\s*)?\d{1,2}\s*[.):]?$/i.test(l.raa)) { nyt = true; return; }
     if (l.overskrift) { r.trin.push({ type: 'overskrift', tekst: t, del: nr }); nyt = true; return; }
     const uens = l.uens && { slags: 'laest', tekst: `Læst forskelligt på to billeder. Det andet sted står: "${l.uens}"` };
-    if (!bogstaver(t)) { r.udeladt.push(l.raa); return; }
+    if (!bogstaver(t)) return;
     const forrige = r.trin[r.trin.length - 1];
     const m = t.match(RE_TRIN);
     if (m) { r.trin.push({ type: 'trin', tekst: t.slice(m[0].length), nr: +m[1], del: nr, ...(uens && { tvivl: uens }) }); nyt = false; return; }
@@ -664,7 +656,7 @@ function tolkTrin(L, r, nr) {
     const raekke = { type: 'trin', tekst: t, del: nr };
     if (uens) raekke.tvivl = uens;
     else if (l.gaet) raekke.tvivl = { slags: 'laest', tekst: 'Hører denne linje med i opskriften?' };
-    else if (l.konf < 60) raekke.tvivl = { slags: 'laest', tekst: 'Læst usikkert. Se efter på dit billede.' };
+    else if (l.konf < 60) raekke.tvivl = { slags: 'laest', tekst: usikkerTekst(l) };
     else if (/^\p{Ll}/u.test(t)) raekke.tvivl = { slags: 'laest', tekst: 'Begyndelsen af dette trin er ikke på billedet.' };
     r.trin.push(raekke);
     nyt = false;
@@ -757,7 +749,6 @@ export function lavKladde(billeder) {
     tjekPortioner: !!(p && p.tjekPortioner) || new Set(dele.map((d) => d.portioner).filter(Boolean)).size > 1,
     ingredienser: samlIngredienser(dele).map(rens),
     trin: samlTrin(dele).map(rens),
-    udeladt: [...new Set(dele.flatMap((d) => (d.navn && !ligner(d.navn, navn) ? [d.navn, ...d.udeladt] : d.udeladt)))].filter((t) => bogstaver(t) >= 2 || /\d/.test(t)),
   };
 }
 
