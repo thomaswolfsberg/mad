@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup, delRetter, lavKladder, omregn } from '../kerne.js';
+import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup, delRetter, lavKladder, omregn, omregnTrin } from '../kerne.js';
 
 const op = (portioner, ...tekster) => ({ navn: 'x', portioner, trin: [], ingredienser: tekster.map((tekst) => ({ type: 'vare', tekst })) });
 const liste = (...valg) => lavVarer(valg.map(([o, p]) => ({ opskrift: o, portioner: p || o.portioner }))).map((v) => `${v.maengde} ${v.navn}`.trim());
@@ -437,6 +437,25 @@ test('mængder regnes om, når opskrifter ses samlet', () => {
   assert.equal(omregn('salt og peber', 4, 2), 'salt og peber');
 });
 
+test('ingrediensmængder i trinnene regnes om, og resten står fast', () => {
+  const ing = ['200 g mel', '4 stk. løg', '2 stk. gulerødder', '3 stk. æg', '1 dåse hakkede tomater', '2 spsk. olie', '6 dl vand', '1 stk. citron', '50 g smør'].map((tekst) => ({ type: 'vare', tekst }));
+  const halv = (t) => omregnTrin(t, 4, 2, ing);
+  for (const [t, ventet] of [
+    ['Tilsæt 200 g mel.', 'Tilsæt 100 g mel.'], ['Rør 2-3 dl vand i.', 'Rør 1-1,5 dl vand i.'], ['Tilsæt 1½ dl vand.', 'Tilsæt 0,75 dl vand.'],
+    ['Hak to løg, og riv 2 gulerødder.', 'Hak 1 løg, og riv 1 gulerod.'], ['Pisk 2 æg.', 'Pisk 1 æg.'], ['Kom en dåse tomater i en gryde.', 'Kom 0,5 dåse tomater i en gryde.'],
+    ['Steg i 1 spsk. olie i 3 minutter på hver side.', 'Steg i 0,5 spsk. olie i 3 minutter på hver side.'], ['Smelt 25 g smør (ca. 2 spsk.) i 5 minutter.', 'Smelt 12,5 g smør (ca. 1 spsk.) i 5 minutter.'],
+  ]) assert.equal(halv(t), ventet);
+  for (const t of ['Kog i 5 minutter.', 'Bag ved 200 °C over-/undervarme i 20-30 minutter.', 'Kom massen i en form (16 x 8,5 x 5,5 cm) med bagepapir.', 'Blend en tredjedel af massen.', 'Hæld ½ af vandet i.', 'Skær i 2 cm tern.',
+    'Form kugler på ca. 50 g.', 'Læg 1 spsk. mel på hver pandekage.', 'Tilsæt et æg ad gangen.', 'Kog i 1½ time i en gryde på 3 l.', 'Kog i en halv time.', 'Tænd ovnen på 200.', 'Gentag 3 gange.', 'Se trin 3.', 'Træk kødet fra hinanden med to gafler.']) assert.equal(halv(t), t);
+  assert.equal(omregnTrin('Tilsæt en dåse tomater, et løg og 1 citron.', 2, 4, ing), 'Tilsæt 2 dåser tomater, 2 løg og 2 citroner.');
+  assert.equal(omregnTrin('Tilsæt 200 g mel.', 4, 4, ing), 'Tilsæt 200 g mel.');
+});
+
+test('er det uklart, om et tal er en mængde, står det ved tallet', () => {
+  assert.equal(omregnTrin('Form 8 frikadeller, og steg dem i 5 minutter.', 4, 2, []), 'Form 8 frikadeller (ikke regnet om), og steg dem i 5 minutter.');
+  assert.equal(omregnTrin('Fordel det på 4 tallerkener.', 4, 2, []), 'Fordel det på 4 tallerkener (ikke regnet om).');
+});
+
 /* ---------- Backup ---------- */
 
 test('backup kan hentes ind og overskriver ikke', () => {
@@ -453,4 +472,22 @@ test('backup kan hentes ind og overskriver ikke', () => {
   assert.equal(laesBackup(fil, [rettet, ...nye], id).nye.length, 0);
   assert.throws(() => laesBackup('{}', [], id), /ikke en backup/);
   assert.throws(() => laesBackup('hej', [], id));
+});
+
+test('mængder i trinnene: ovn, forme, stykstørrelser og småord i varenavne', () => {
+  const ing = ['500 g mel', 'salt og peber', '1 dåse tun i vand', '4 stk. løg', '2 gulerødder', '2 dåser hakkede tomater', '3 dl mælk'].map((tekst) => ({ type: 'vare', tekst }));
+  const halv = (t) => omregnTrin(t, 4, 2, ing);
+  for (const t of ['Tænd ovnen på 200 og skræl løgene.', 'Skru ned til 180 og bag i 20 min.', 'Sæt den i ovnen ved 175 i en time.', 'Bag ved 200 gr. i 45 min.', 'Hæld i en form (3 liter).',
+    'Tag en gryde på mindst 5 liter.', 'Hver bolle skal veje 80 g.', 'Del dejen i stykker af 80 g.', 'Læg 1 spsk. mel på hver pandekage.']) assert.equal(halv(t), t);
+  for (const [t, v] of [['Tilsæt 500 g mel lidt ad gangen.', 'Tilsæt 250 g mel lidt ad gangen.'], ['Hak et stort løg.', 'Hak 0,5 stort løg.'], ['Skær 2 gulerødder i skiver.', 'Skær 1 gulerod i skiver.'],
+    ['Tilsæt 2 dåser hakkede tomater a 400 g.', 'Tilsæt 1 dåse hakkede tomater a 400 g.']]) assert.equal(halv(t), v);
+  // Det, der hører til hvert stykke, er det samme, uanset hvor mange der laves mad til.
+  for (const t of ['Server hver portion med 2 spsk. mælk.', 'Fyld hver bolle med 1 skive ost og 1 tsk. ketchup.', 'Anret med 1 æg og 2 skiver bacon til hver.', 'Tril kugler af ca. 1 spsk. fars.', 'Rør den sidste 1/3 mel i.']) assert.equal(halv(t), t);
+  for (const [t, v] of [['Skær 4 løg i 6 stykker hver.', 'Skær 2 løg i 6 stykker hver.'], ['Riv 2 cm ingefær.', 'Riv 1 cm ingefær.'], ['Hæld 1 dl dej på panden.', 'Hæld 1 dl dej (ikke regnet om) på panden.'],
+    ['Steg 3 minutter på hver side, og tilsæt 2 dl mælk.', 'Steg 3 minutter på hver side, og tilsæt 1 dl mælk.'], ['Vend hver bøf og tilsæt 2 dl mælk.', 'Vend hver bøf og tilsæt 1 dl mælk.']]) assert.equal(halv(t), v);
+  assert.equal(halv('Skrab kernerne ud med en teske.'), 'Skrab kernerne ud med en teske.');
+  assert.equal(halv('Kom en teske mel i.'), 'Kom 0,5 teske mel i.');
+  assert.equal(halv('Tilsæt 200 g mel en spiseskefuld ad gangen.'), 'Tilsæt 100 g mel en spiseskefuld ad gangen.');
+  assert.equal(halv('Skrab kernerne ud med en ske eller en teske.'), 'Skrab kernerne ud med en ske eller en teske.');
+  assert.equal(halv('Smør 1 tsk. ketchup på hver bolle, og læg 1 skive ost på.'), 'Smør 1 tsk. ketchup på hver bolle, og læg 1 skive ost (ikke regnet om) på.');
 });

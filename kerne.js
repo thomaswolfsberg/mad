@@ -268,6 +268,153 @@ export function omregn(tekst, fra, til) {
   return v ? `${v.maengde ? `${v.maengde} ` : ''}${v.navn}${v.note ? ` (${v.note})` : ''}` : tekst;
 }
 
+/* ---------- Mængder i fremgangsmåden ---------- */
+
+const IKKE_OMREGNET = '(ikke regnet om)';
+// Mål, der altid er en mængde. "Skiver" og "glas" kan også være noget, der skæres eller hældes i.
+const MAAL = new Set(['g', 'kg', 'ml', 'cl', 'dl', 'l', 'spsk.', 'tsk.', 'fed', 'bundt', 'håndfuld', 'knivspids', 'nip']);
+const TALORD_TRIN = { ...TALORD, 'en halv': 0.5, 'et halvt': 0.5, halvanden: 1.5, halvandet: 1.5, trekvart: 0.75, 'en kvart': 0.25, 'et kvart': 0.25 };
+const RE_TALORD = '(?:en|et) (?:halvt?|kvart)|halvanden|halvandet|trekvart|en|et|to|tre|fire|fem|seks|syv|otte|ni|ti|elleve|tolv';
+const RE_TRINTAL = new RegExp(`(?<![\\p{L}\\d.,½¼¾⅓⅔⅛]|\\d/)(?:(${TAL})(?:(\\s*[-–—]\\s*|\\s+(?:til|eller)\\s+)(${TAL}))?|(${RE_TALORD})(?:(-|\\s+(?:til|eller)\\s+)(${RE_TALORD}))?(?![\\p{L}\\d]))(?![\\d/]|[.,]\\d)`, 'giu');
+const SMAAORD = 'i|på|og|til|ved|af|eller|over|under|med|uden|fra|så|som|der|før|efter|om|den|det|de|ad|pr|per';
+const RE_SMAAORD = new RegExp(`^(?:${SMAAORD})$`, 'i');
+const FAST_EFTER = [
+  /^[\s-]*(?:(?:små|gode|hele|korte|lange|ekstra|yderligere) )?(sek|sekund|sekunder|min|minut|minutter|minutters|time|times|timer|timers|t|døgn|dag|dage|uge|uger|måned|måneder|mdr|kvarter)(?!\p{L})/iu,
+  /^\s*(?:°|º|%|[x×]\s*\d)/iu,
+  /^[\s-]*(c|graders?|varmluft|procent|cm|mm|centimeter|millimeter|meter|w|watt|gange?|omgange?|hold|sider?|lag|dele?|liters|gafler|skeer|knive|gryder|pander|bageplader|ad gangen)(?!\p{L})/iu,
+  /^[\s-]*(halve|tredjedele?|fjerdedele?|femtedele?|sjettedele?|ottendedele?|kvarte)(?!\p{L})/iu,
+  /^\.\s*(gang|trin|del|omgang)/i,
+];
+const RE_CM_VARE = /^\s*cm\.?\s+(?:(?:frisk|friskrevet|revet|stykke|stk\.?)\s+){0,2}(ingefær|peberrod|gurkemeje|galanga)(?!\p{L})/iu;
+// "Top hver bolle med 1 skive ost og 1 tsk. ketchup": alt, der hører til det enkelte stykke.
+const RE_HVER_FOER = /(?<!\p{L})hvert?(?!\p{L})(?! (?:side|gang|især|for sig|anden|deres))(?:(?!,(?!\s*(?:\d|$))|;|(?<!\p{L})og(?!\s+(?:\d|$)|\p{L})|(?<!\p{L})(?:derefter|så)(?!\p{L})).)*$/iu;
+const RE_BLANDING = /^\s*(?:\p{L}+(?:e|et|t)\s+)?\p{L}*(?:dej|fars|farsen|dejen|masse|massen|fyld|fyldet|blanding|blandingen)(?!\p{L})/iu;
+const RE_KAR = /(form|gryde|skål|fad|kasserolle|beholder|glas|pande|kande|spand)(en|et)?(?!\p{L})[^.;]{0,30}?(på|rummer|rumme|\(|,)\s*(mindst|ca\.?|cirka|omkring)?\s*$/iu;
+const RE_STYKKER = /(?:(?:stykker|kugler|boller|bøffer|klumper|skiver|deller|frikadeller|emner|pizzaer)\s+(?:af|på)|(?<!\p{L})vej(?:er|e)|størrelse[^.;]*,|(?<!\p{L})[àáa])\s*(?:på\s+)?(?:ca\.?|cirka|omkring|mindst)?\s*$/iu;
+const BOEJNING = [...TIL_FLERTAL, ['æggeblomme', 'æggeblommer'], ['æggehvide', 'æggehvider'], ['vaniljestang', 'vaniljestænger']];
+
+function talI(t) {
+  const n = laesTal(t);
+  if (n !== null) return n;
+  const o = TALORD_TRIN[t.toLowerCase().replace(/\s+/g, ' ')];
+  return o === undefined ? null : Number(o);
+}
+
+// "50 g pr. stykke", "1 spsk. på hver" og "½ dl ad gangen" er det samme, uanset hvor mange der laves mad til.
+// "500 g mel lidt ad gangen" og "3 minutter på hver side" er noget andet.
+function erPrStk(rest) {
+  const m = rest.replace(/(?<!\p{L})(pr|spsk|tsk|stk|ca)\.\s*/giu, '$1 ').split(/[.;!?]/)[0].match(/^(.*?)(?<!\p{L})(pr|per|ad gangen|hvert?|stykket)(?!\p{L})(?! (side|gang|især|for sig|anden))/iu);
+  if (!m || m[1].trim().split(/\s+/).length > 6 || /\s(og(?=\s+\D)|derefter|så|indtil|til de)\s/i.test(m[1]) || /\s(på|i|à|a)\s+(ca\.?\s*)?\d|mellem\s*$/i.test(m[1]) || /,(?!\s*for\s*$)/.test(m[1])) return false;
+  return !/^ad/i.test(m[2]) || !/(?<![\p{L}\d])(lidt|gradvist|en|et|én|ét|to|tre|fire|\d+|par|nogle|få|små)(?![\p{L}\d])/iu.test(m[1]);
+}
+
+// Regner ingrediensmængder i et trin om. Tider, temperaturer, mål, andele og størrelsen pr. stykke er de samme.
+// Er det uklart, hvad et tal er, bliver det stående, og det skrives ved tallet.
+export function omregnTrin(tekst, fra, til, ingredienser = []) {
+  if (fra === til) return tekst;
+  // Kun selve varens navn: "tun i vand" er tun, og "salt og peber" er salt og peber.
+  const varer = ingredienser.filter((x) => x.type === 'vare').map((x) => {
+    const v = laesVare(x.tekst);
+    const navn = v.navn.toLowerCase().split(/\s(?:i|på|med|uden|til|af|fra)\s/)[0];
+    return { ord: (navn.match(/\p{L}+/gu) || []).filter((w) => !RE_SMAAORD.test(w) && !FYLDORD.has(w)), taelles: v.min !== null && !(v.enhed && MAAL.has(v.enhed.ental)) };
+  });
+  const ental = (w) => (BOEJNING.find(([, f]) => f === w) || [w])[0];
+  const flertal = (w) => (BOEJNING.find(([e]) => e === w) || [0, w])[1];
+  const erVare = (w, kunTalte) => {
+    const x = w.toLowerCase();
+    if (RE_SMAAORD.test(x)) return false;
+    return varer.some((v) => (!kunTalte || v.taelles) && v.ord.some((o) => ental(o) === ental(x) || (o === 'æg' && /^ægge(blomme|hvide)/.test(x))
+      || (harMadord(o) && x.length >= 3 && (stamme(o) === stamme(x) || o.endsWith(ental(x)) || o.endsWith(x)))));
+  };
+  // Varen står lige efter, højst med to tillægsord imellem: "2 store, røde løg" og "et finthakket løg".
+  const vareEfter = (t, kunTalte) => {
+    const ord = t.replace(/^\s*\([^)]*\)/, '').match(/^\s*\p{L}+(?:,?\s+\p{L}+){0,2}/u);
+    if (!ord) return null;
+    const o = ord[0].match(/\p{L}+/gu);
+    for (let i = 0; i < o.length; i++) {
+      if (erVare(o[i], kunTalte)) return { ord: o[i], direkte: i === 0 && !/^\s*\(/.test(t) };
+      if (RE_SMAAORD.test(o[i]) || !/(e|t|en|ig)$/i.test(o[i])) return null;
+    }
+    return null;
+  };
+
+  let ud = '', nu = 0;
+  for (const m of tekst.matchAll(RE_TRINTAL)) {
+    if (m.index < nu) continue;
+    const slut = m.index + m[0].length;
+    const foer = tekst.slice(0, m.index), efter = tekst.slice(slut);
+    const saetning = foer.split(/(?<!(?:^|\s)(?:ca|kl|nr|min|pr|spsk|tsk|stk))[.!?]\s+/i).pop();
+    const ord = !!m[4]; // skrevet med bogstaver
+    const artikel = ord && !m[6] && /^(en|et)$/i.test(m[4]);
+    const min = talI(m[1] || m[4]), max = m[3] || m[6] ? talI(m[3] || m[6]) : null;
+    if (min === null) continue;
+
+    // Det, der sikkert ikke er en mængde.
+    const cmVare = RE_CM_VARE.test(efter); // "2 cm ingefær"
+    if (!cmVare && FAST_EFTER.some((r) => r.test(efter))) continue;
+    if (RE_HVER_FOER.test(saetning)) continue;
+    if (/^\s*:\s*\d/.test(efter) || /\d\s*:\s*$/.test(foer) || /(?<!\p{L})(blus|trin)\s+\d+\s+af\s*$/iu.test(foer)) continue;
+    if (/\d\s*[x×]\s*$/.test(foer) && !/^\s*(g|kg|ml|cl|dl|l)(?!\p{L})/iu.test(efter)) continue;
+    if (/(?<!\p{L})(trin|punkt|dag|nr\.?|nummer|kl\.?|klokken|blus|hastighed)\s*$/iu.test(foer) || /(?<!\p{L})hvert?\s*$/iu.test(foer)) continue;
+    if (!foer.trim() && /^[.)]\s+\p{L}/u.test(efter)) continue; // trinnets eget nummer
+    if (/^(-del|\s*(af\s|op(?!\p{L})|fuld|fyldt))/iu.test(efter) && (min < 1 || ord)) continue; // "⅓ af massen"
+    if (!ord && min >= 50 && min <= 300 && /(?<!\p{L})(på|ved|til)\s*(ca\.?|cirka)?\s*$/iu.test(foer) && (/^\s*gr\.?(?!\p{L})/iu.test(efter) ? /(ovn|bag|varm|steg|grill|ved)/i.test(saetning)
+      : /(ovn|bag|varm|grill|temperatur|steg|skru)/i.test(saetning) && !/^\s*(g|kg|ml|cl|dl|l|gram|kilo|liter)(?!\p{L})/iu.test(efter) && !vareEfter(efter))) continue; // "ovnen på 200"
+    if (/(?<!\p{L})(skær|flæk|halvér|halver|del|fold)(?!\p{L})[^.]*\si\s*$/iu.test(foer) && !artikel && /^\s*(?:$|[.,;:!]|og(?!\p{L}))/iu.test(efter)) continue; // "flæk dem i to"
+    if (erPrStk(efter) || /(?<!\p{L})hvert?(?!\p{L})[^,.;]*\si\s*$/iu.test(foer)) continue; // "skær hver rulle i 8 stykker"
+
+    const e = efter.match(/^\s*(?:(?:god|gode|godt|stor|stort|store|lille|små|strøget|strøgne|toppet|toppede|rigelig|rigelige|knap)\s+)?(\p{L}+)(\.?)(?!\p{L})/iu);
+    const enhed = e && findEnhed(e[1]);
+    const rest = enhed ? efter.slice(e[0].length) : efter;
+    if (enhed && /^(te|spise)ske(er)?$/i.test(e[1]) && (ord ? !/(?<!\p{L})(ca\.?|cirka|omkring)\s*$/iu.test(foer) : /(?<!\p{L})(med|brug|af|eller)\s*$/iu.test(foer))
+      && new RegExp(`^\\s*(?:$|[.,;:!…–-]|(?:${SMAAORD})(?!\\p{L}))`, 'iu').test(rest)) continue; // "skrab kernerne ud med en teske"
+    const maal = !!enhed && MAAL.has(enhed.ental);
+    const vare = vareEfter(rest, artikel && !enhed);
+    if (enhed && /(?<!\p{L})[àáa]\s*(?:ca\.?\s*)?$/iu.test(foer)) continue; // "2 dåser à 400 g"
+    // "Den sidste 1/3 chokolade" og "smelt 2/3 over vandbad" er andele, men "1/2 løg" er en mængde.
+    if (!enhed && !ord && min < 1 && (/(?<!\p{L})(sidste|resterende|første|næste|øvrige)\s*$/iu.test(foer)
+      || (!vareEfter(rest, true) && (vare || new RegExp(`^\\s*(?:$|[.,;:]|(?:${SMAAORD})(?!\\p{L}))`, 'iu').test(efter))))) continue;
+    if (maal) {
+      const g = min * enhed.faktor;
+      if ((enhed.art === 'vægt' ? g <= 250 : g <= 100) && RE_STYKKER.test(foer)) continue; // "kugler på 50 g"
+      if (!vare && (RE_KAR.test(foer) && enhed.art === 'rum')) continue; // "en gryde på 3 l"
+      if (!vare && /(?<!\p{L})på\s*(?:mindst|ca\.?|cirka|omkring)?\s*$/iu.test(foer)) continue;
+      if (!vare && /^[\s-]*(gryde|form|skål|kasserolle|fad|springform|glas|kande|pose|bøf|bøffer|kugler|boller|stykker)(?!\p{L})/iu.test(rest)) continue;
+    }
+    if (artikel && !(maal || vare || cmVare)) continue; // "en gryde", "et fad"
+
+    // "Form 8 boller": antallet er det, der bliver lavet, og ikke noget, der kommes i.
+    // "Smør hver bolle med smør, og læg 2 skiver ost på": kan være både til hver og i alt.
+    const hverFoer = /(?<!\p{L})hvert?(?!\p{L})(?! (?:side|gang|især|for sig|anden))/iu.exec(saetning);
+    const maaskeHver = hverFoer && (/(?<!\p{L})med(?!\p{L})/iu.test(saetning.slice(hverFoer.index))
+      || /^[^.;]*(?<!\p{L})(i|på|over|ovenpå|i (?:det|den|hullet|midten))\s*(?:[.,;!]|$)/iu.test(rest));
+    const ok = !maaskeHver && (cmVare || !(maal && !vare && RE_BLANDING.test(rest)) && !/\d\s*[x×]\s*$/.test(foer) && (maal || (vare && (enhed || !/(?<!\p{L})(form|rul|tril)(?!\p{L})[^.;:]*$/iu.test(saetning)))));
+    if (!ok) {
+      if (ord && !m[6] && /(?<!\p{L})(de|den|det|disse|alle)\s*$/iu.test(foer)) continue; // "de to blandinger"
+      const n = (enhed ? rest : efter).match(new RegExp(`^\\s*(?!(?:${SMAAORD})(?!\\p{L}))(?:(?:små|stor|lige store|\\p{L}+(?:e|et|t))\\s+(?!(?:${SMAAORD})(?!\\p{L})))?\\p{L}+(?!\\p{L})`, 'iu'));
+      const navn = (enhed ? (enhed.ental.endsWith('.') ? e[0] : e[0].replace(/\.$/, '')) : '') + (n ? n[0] : '');
+      ud += `${tekst.slice(nu, slut)}${navn} ${IKKE_OMREGNET}`;
+      nu = slut + navn.length;
+      continue;
+    }
+
+    const a = min * til / fra, b = max === null ? a : max * til / fra;
+    const skriv = (n) => (n > 0 && n < 0.01 ? 'under 0,01' : skrivTal(n));
+    ud += tekst.slice(nu, m.index) + (max === null || skriv(a) === skriv(b) ? skriv(b) : `${skriv(a)}${m[2] || m[5]}${skriv(b)}`);
+    nu = slut;
+    // "2 dåser" bliver til "1 dåse", og "2 gulerødder" til "1 gulerod".
+    const flere = Math.max(a, b) > 1;
+    const w = enhed ? e[1].toLowerCase() : vare.direkte ? vare.ord.toLowerCase() : null;
+    const ny = enhed ? ([enhed.ental, enhed.flertal].includes(w) ? (flere ? enhed.flertal : enhed.ental) : w) : w && (flere ? flertal(w) : ental(w));
+    if (w && ny !== w) {
+      const start = slut + efter.toLowerCase().indexOf(w);
+      ud += tekst.slice(nu, start) + ny;
+      nu = start + w.length;
+    }
+  }
+  return ud + tekst.slice(nu);
+}
+
 /* ---------- Oprydning i den læste tekst ---------- */
 
 const ENHEDSORD = '(?:stk|spsk|tsk|dl|cl|ml|kg|fed|dåser?|pakker?|bundt|stængel|kvist|glas|pose|håndfuld|knivspids|nip|skive|bæger|potte)';

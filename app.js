@@ -1,4 +1,4 @@
-import { lavKladder, omregn, lavVarer, laesVare, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
+import { lavKladder, omregn, omregnTrin, lavVarer, laesVare, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
 import { laesBilleder } from './aflaes.js';
 import * as lager from './lager.js';
 
@@ -305,8 +305,7 @@ function visSamlet(valg) {
       let nr = 0;
       return [
         h('h3', {}, o.navn),
-        p !== o.portioner && o.trin.some((x) => /\d/.test(x.tekst)) && h('p', { class: 'hjaelp' }, `Mængder i trinnene gælder ${portionstekst(o.portioner)}.`),
-        h('div', { class: 'trinliste' }, o.trin.map((x) => (x.type === 'overskrift' ? h('h4', {}, x.tekst) : h('div', {}, h('b', {}, String(++nr)), h('p', {}, x.tekst)))))];
+        h('div', { class: 'trinliste' }, o.trin.map((x) => (x.type === 'overskrift' ? h('h4', {}, x.tekst) : h('div', {}, h('b', {}, String(++nr)), h('p', {}, omregnTrin(x.tekst, o.portioner, p, o.ingredienser))))))];
     }).flat());
 }
 
