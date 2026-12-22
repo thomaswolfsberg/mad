@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup } from '../kerne.js';
+import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup, delRetter, lavKladder, omregn } from '../kerne.js';
 
 const op = (portioner, ...tekster) => ({ navn: 'x', portioner, trin: [], ingredienser: tekster.map((tekst) => ({ type: 'vare', tekst })) });
 const liste = (...valg) => lavVarer(valg.map(([o, p]) => ({ opskrift: o, portioner: p || o.portioner }))).map((v) => `${v.maengde} ${v.navn}`.trim());
@@ -378,6 +378,63 @@ test('antal portioner og trin går ikke tabt sammen med menuer og reklamer', () 
   const k = lavKladde([b]);
   assert.equal(k.portioner, 4);
   assert.match(trinene(k).join(' '), /kurv/);
+});
+
+/* ---------- Flere retter ---------- */
+
+const del = (ing, trin) => delRetter(ret2(ing, trin)).map((k) => ({ navn: k.navn, ing: varer(k), trin: k.trin.map((x) => x.tekst) }));
+
+test('to retter bliver til to opskrifter med hver sit navn', () => {
+  const k = delRetter({ ...ret2(['LINSEBØF', '200 g linser', '1 stk. løg', '1 spsk. olie', 'BRUN SOVS', '1 stk. løg', '1 spsk. olie', '4 dl bouillon'], ['Linsebøf', '1. Steg løg i olie, og tilsæt linserne.', '2. Bag bøffen i ovnen.', 'Brun sovs', '3. Mens bøffen er i ovnen, steges løg i olie.', '4. Tilsæt bouillon.']), portioner: 4, tjekPortioner: true });
+  assert.deepEqual(k.map((x) => [x.navn, x.portioner, x.tjekPortioner]), [['Linsebøf', 4, true], ['Brun sovs', 4, true]]);
+  assert.deepEqual(k.map(varer), [['200 g linser', '1 stk. løg', '1 spsk. olie'], ['1 stk. løg', '1 spsk. olie', '4 dl bouillon']]);
+  assert.deepEqual(k.map((x) => trinene(x).length), [2, 2]);
+  assert.equal(k.some((x) => x.trin.some((t) => t.type === 'overskrift')), false);
+});
+
+test('steg og sovs deles, selv om trinnene nævner den anden ret', () => {
+  const ing = ['LINSESTEG', '200 g linser', '1 stk. løg', 'BRUN SOVS', '4 dl bouillon', '1 dl fløde', 'KARTOFLER', '1 kg kartofler'];
+  for (const [a, b] of [['Varm sovsen op.', 'Hæld sovsen over stegen.'], ['Lad stegen hvile.', 'Skær stegen i skiver.'], ['Gem væden til sovsen.', 'Kom stegeskyen fra stegen i.'], ['Si skyen, og brug den i sovsen.', 'Smag til.']]) {
+    const k = del(ing, ['Linsesteg', '1. Steg linser og løg.', `2. ${a}`, 'Brun sovs', '3. Kog bouillon og fløde.', `4. ${b}`, 'Kartofler', '5. Kog kartoflerne.']);
+    assert.deepEqual(k.map((x) => x.navn), ['Linsesteg', 'Brun sovs']);
+    assert.deepEqual(k[1].ing, ['4 dl bouillon', '1 dl fløde']);
+    assert.equal(k[1].trin.length, 2);
+  }
+});
+
+test('to hele opskrifter på hver sit billede får hver sit navn og antal portioner', () => {
+  const hel = (navn, antal, linjer) => { const b = billede(0, 40, [antal, 'Ingredienser', ...linjer]); b.linjer.unshift({ tekst: navn, konf: 95, x0: 40, y0: 100, y1: 160 }); return b; };
+  const k = lavKladder([hel('Linsesteg', '4 portioner', ['200 g linser', '1 stk. løg', '1 spsk. olie', F, '1. Steg linser og løg i olie.']), hel('Brun sovs', '2 portioner', ['4 dl bouillon', '1 dl fløde', '2 spsk. mel', F, '1. Kog bouillon og fløde op.'])]);
+  assert.deepEqual(k.map((x) => [x.navn, x.portioner, varer(x).length, x.trin.length]), [['Linsesteg', 4, 3, 1], ['Brun sovs', 2, 3, 1]]);
+  const m = lavKladder(['Oksegryde', 'Glasur', 'Brownie med frosting', 'Chokolademousse'].map((navn, i) => hel(navn, `${i + 2} portioner`, [`${i + 3} dl fløde`, `${i + 2} stk. æg`, `${i + 1}00 g sukker`, F, `1. Pisk det hele i ${i + 3} minutter, og stil det koldt.`])));
+  assert.deepEqual(m.map((x) => [x.navn, x.portioner, varer(x).length]), [['Oksegryde', 2, 6], ['Brownie med frosting', 4, 3], ['Chokolademousse', 5, 3]]);
+  // Resten af den første opskrift på et tredje billede følger trinnenes numre.
+  const l = lavKladder([hel('Linsesteg', '4 portioner', ['200 g linser', '1 stk. løg', '1 spsk. olie', F, '1. Steg linser og løg i olie.', '2. Bland det hele godt.']), hel('Brun sovs', '2 portioner', ['4 dl bouillon', '1 dl fløde', '2 spsk. mel', F, '1. Kog bouillon og fløde op.']), billede(0, 9, ['3. Kom massen i en form, og bag den i ovnen.', '4. Lad den hvile i ti minutter.'])]);
+  assert.deepEqual(l.map((x) => x.trin.length), [4, 1]);
+});
+
+test('dele af samme ret bliver sammen', () => {
+  assert.equal(del(['DEJ', '500 g mel', '2 dl vand', 'FYLD', '200 g ost', '1 stk. løg'], ['Dej', '1. Ælt mel og vand.', 'Fyld', '2. Bland ost og løg.']).length, 1);
+  assert.equal(del(['KØDBOLLER', '500 g kød', '1 stk. æg', 'KARRYSOVS', '1 spsk. karry', '4 dl mælk'], ['Kødboller', '1. Rør kød og æg.', 'Karrysovs', '2. Rist karry, og tilsæt mælk.', '3. Vend kødbollerne i sovsen.']).length, 1);
+  assert.equal(del(['500 g mel', '2 dl vand', '1 stk. æg'], ['1. Bland det hele.']).length, 1);
+});
+
+test('en dressing følger med den ret, den står under, og intet går tabt', () => {
+  const k = del(['BØFFER', '500 g kød', '1 stk. løg', 'SALAT', '1 stk. agurk', '2 stk. tomater', 'DRESSING', '1 dl yoghurt', '1 spsk. honning'], ['Bøffer', '1. Form kød og løg, og steg.', 'Salat', '2. Skær agurk og tomater.', 'Dressing', '3. Rør yoghurt og honning.', 'Servering', '4. Server det hele.']);
+  assert.deepEqual(k.map((x) => x.navn), ['Bøffer', 'Salat']);
+  assert.deepEqual(k[1], { navn: 'Salat', ing: ['1 stk. agurk', '2 stk. tomater', 'DRESSING', '1 dl yoghurt', '1 spsk. honning'], trin: ['Skær agurk og tomater.', 'Dressing', 'Rør yoghurt og honning.', 'Servering', 'Server det hele.'] });
+});
+
+test('hovedretten kan stå uden overskrift, og én ret får navn efter sin overskrift', () => {
+  assert.deepEqual(del(['500 g kød', '1 stk. løg', '1 stk. æg', 'BRUN SOVS', '4 dl bouillon', '1 dl fløde'], ['1. Rør kød, løg og æg, og steg det.', 'Brun sovs', '2. Kog bouillon og fløde.']).map((x) => [x.navn, x.ing.length, x.trin.length]), [['', 3, 1], ['Brun sovs', 2, 1]]);
+  assert.deepEqual(del(['LINSEBØF', '200 g linser', '1 stk. løg'], ['Linsebøf', '1. Steg linser og løg.']).map((x) => x.navn), ['Linsebøf']);
+});
+
+test('mængder regnes om, når opskrifter ses samlet', () => {
+  assert.equal(omregn('500 g mel, sigtet', 4, 4), '500 g mel, sigtet');
+  assert.equal(omregn('500 g mel', 4, 2), '250 g mel');
+  assert.equal(omregn('3 - 5 stængler timian', 4, 8), '6-10 stængler timian');
+  assert.equal(omregn('salt og peber', 4, 2), 'salt og peber');
 });
 
 /* ---------- Backup ---------- */

@@ -261,6 +261,13 @@ export function lavVarer(valg) {
   });
 }
 
+// Én ingrediens regnet om til et andet antal portioner.
+export function omregn(tekst, fra, til) {
+  if (fra === til) return tekst;
+  const [v] = lavVarer([{ opskrift: { portioner: fra, ingredienser: [{ type: 'vare', tekst }] }, portioner: til }]);
+  return v ? `${v.maengde ? `${v.maengde} ` : ''}${v.navn}${v.note ? ` (${v.note})` : ''}` : tekst;
+}
+
 /* ---------- Oprydning i den læste tekst ---------- */
 
 const ENHEDSORD = '(?:stk|spsk|tsk|dl|cl|ml|kg|fed|dåser?|pakker?|bundt|stængel|kvist|glas|pose|håndfuld|knivspids|nip|skive|bæger|potte)';
@@ -896,9 +903,120 @@ function skaerTil(ingredienser, trin) {
   return [saml(beholdI), saml(beholdT)];
 }
 
+/* ---------- Flere retter på billederne bliver til hver sin opskrift ---------- */
+
+// Dele af en ret er ikke retter i sig selv. De følger med den ret, de står under.
+const RE_RETDEL = /(dej|bund|bunde|fyld|creme|glasur|frosting|topping|ganache|^mousse|gelé|sirup|flødeskum|marengs|krymmel|spejl|remonce|panering|dressing|lage|crumble|drys|pynt|garniture|vinaigrette|fars|kødmasse|låg|croutoner)(en|et|n|erne|ne)?$/i;
+const RE_SOVSNAVN = /(bearnaise|hollandaise|remoulade|tzatziki|mayo|mayonnaise|aioli|gravy|salsa|salsa verde|relish|raita|hummus|chimichurri|yoghurt|smør)$/i;
+const RE_KRYDRING = /^(marinade|rub|krydderier|krydderiblanding|krydderblanding)n?$/i;
+const RE_RAAVARE = /^(\p{L}*ris|pasta|spaghetti|nudler|kartofler|bulgur|couscous|quinoa|brød|grønt|grøntsager)$/iu;
+const erRaavare = (t) => RE_RAAVARE.test(t) || (!/^(rødkål|salat)$/i.test(t) && KENDTE_ORD.has(t.toLowerCase()) && findAfdeling(t, null) === 'Frugt og grønt');
+const renTitel = (t) => t.replace(/^til\s+/i, '').replace(/[:.]+$/, '').trim();
+const somNavn = (t) => { const r = renTitel(t), n = r === r.toUpperCase() ? r.toLowerCase() : r; return n.charAt(0).toUpperCase() + n.slice(1); };
+
+export function delRetter(k) {
+  const I = grupper(k.ingredienser), T = grupper(k.trin);
+  const erRet = (g) => g.titel !== null && g.raekker.length > 0 && !RE_FAELLES.test(g.titel) && (!RE_DEL.test(g.titel) || /^(kød|fisk)/i.test(g.titel)) && !RE_HANDLING.test(g.titel)
+    && !RE_RETDEL.test(renTitel(g.titel)) && !RE_KRYDRING.test(renTitel(g.titel)) && !erRaavare(renTitel(g.titel));
+  const ens = (a, b) => ligner(a, b) || deler(ordI(a), ordI(b));
+  const findes = (G) => G.some((g) => g.raekker.length);
+  if (!findes(I) && !findes(T)) return [k];
+  // En ret skal have både ingredienser og fremgangsmåde, medmindre kun den ene del er på billederne.
+  const [A, B] = findes(I) ? [I, T] : [T, I];
+  const par = new Map();
+  // Hovedretten kan stå først uden overskrift.
+  const [a0, b0] = [A[0], B[0]];
+  const uNavn = a0.titel === null && a0.raekker.length >= (A === I ? 2 : 1) && (!findes(B) || b0.titel === null);
+  if (uNavn && findes(B)) par.set(a0, b0);
+  for (const g of A) if (g.titel !== null) {
+    const fri = B.filter((b) => b.titel !== null && b.raekker.length && ![...par.values()].includes(b));
+    const m = fri.find((b) => ligner(b.titel, g.titel)) || fri.find((b) => ens(b.titel, g.titel));
+    if (m) par.set(g, m);
+  }
+  // Er der kun én tilbage hver sted, hører de sammen, f.eks. "Culotte" og "Kød".
+  const restA = A.filter((g) => erRet(g) && !par.has(g)), restB = B.filter((g) => erRet(g) && ![...par.values()].includes(g));
+  if (restA.length === 1 && restB.length === 1) par.set(restA[0], restB[0]);
+  const retter = A.filter((g) => (erRet(g) || (uNavn && g === a0)) && (!findes(B) || par.has(g))).map((g) => ({ g, m: par.get(g) }));
+  // Begynder opskriften med en dej, en bund eller andet, der ikke er en ret, er det hele én ret.
+  const foerst = A.indexOf(retter[0] && retter[0].g);
+  if (foerst < 0 || A.slice(0, foerst).some((g) => g.titel !== null && !RE_FAELLES.test(g.titel) && !RE_KRYDRING.test(renTitel(g.titel)))) return [k];
+  const navnPaa = ({ g, m }) => (g.titel === null ? k.navn : somNavn(m && g.titel === g.titel.toUpperCase() ? m.titel : g.titel));
+  const uden = (G) => G.flatMap((g) => (g.hoved && !g.erNavn ? [g.hoved, ...g.raekker] : g.raekker));
+
+  // Kommes den ene ret i den anden, f.eks. "Vend kødbollerne i sovsen", er de dele af samme ret. Det samme gælder,
+  // når de samles til sidst. "Hæld sovsen over stegen" og "Mens stegen er i ovnen" tæller ikke.
+  const navneord = (r) => (r.g.titel === null ? '' : ordI(renTitel(r.g.titel)).pop() || '');
+  const er = (w, r) => stamme(w).length >= 3 && navneord(r) !== '' && [navneord(r), stamme(navneord(r))].some((o) => o.endsWith(stamme(w)));
+  const naevnt = (t, r) => ordI(t).some((w) => (/(en|et|ne)$/.test(w) || w.length >= 7) && er(w, r));
+  const trinGruppe = (r) => (A === T ? r.g : r.m);
+  const samles = (t) => {
+    const egen = retter.find((r) => trinGruppe(r) === t);
+    const dele = t.raekker.flatMap((x) => x.tekst.split(/[.!?]\s+/)).filter((x) => !/server|servér|anret|tilbehør/i.test(x))
+      .map((x) => x.replace(/\b(i?mens|når|til)\b[^,]*/gi, '').replace(/\bfra \p{L}+/giu, ''));
+    if (!egen && t.titel !== null) return !/^(til )?(server|servér|anret|tilbehør)/i.test(t.titel) && retter.filter((r) => dele.some((x) => naevnt(x, r))).length > 1;
+    return dele.some((x) => {
+      const andre = retter.filter((r) => r !== egen);
+      const nedI = [...x.matchAll(/(?<!\p{L})i (?:(?:den|det|de) )?(?:\p{L}+e )?(\p{L}+)/giu)].map((m) => m[1].toLowerCase());
+      // "Vend kødet i sovsen" samler retterne. "Brug skyen i sovsen" gør ikke.
+      const egneVarer = egen && I.filter((g) => g === egen.g || g === egen.m).flatMap((g) => g.raekker.map((v) => ordI(laesVare(v.tekst).navn).filter((w) => !BASIS.has(w))));
+      const egetMed = () => !/(sky|skyen|fond|fonden|væde|væden|saft|saften|fedt|fedtet)(?!\p{L})/iu.test(x) && ordI(x).some((w) => er(w, egen) || egneVarer.some((v) => naevner([w], v)));
+      if (egen && andre.some((r) => nedI.some((w) => er(w, r))) && egetMed()) return true;
+      const egenNaevnt = !!egen && nedI.some((w) => er(w, egen));
+      const tilSidst = /(?<!\p{L})(vend|læg|kom|rør|bland)(?!\p{L}).*(?<!\p{L})i(?=,|[.]?\s*$)/iu.test(x);
+      return (egenNaevnt || tilSidst) && andre.some((r) => ordI(x).some((w) => er(w, r)));
+    });
+  };
+  const sammen = retter.length > 1 && T.some(samles);
+  if (retter.length === 1 || sammen) {
+    if (k.navn || retter.length > 1 || retter[0].g.titel === null || RE_TILRET.test(retter[0].g.titel)) return [k];
+    const [r] = retter;
+    for (const g of [r.g, r.m]) if (g) g.erNavn = true;
+    return [{ ...k, navn: navnPaa(r), ingredienser: uden(I), trin: uden(T) }];
+  }
+
+  // Alt andet følger med den ret, det står under. Står det før den første ret, hører det til den.
+  // Kartofler og andet tilbehør hører ikke til en sovs, så den kan laves alene.
+  const ejer = new Map();
+  retter.forEach((r, i) => { for (const g of [r.g, r.m]) if (g) { ejer.set(g, i); g.erNavn = true; } });
+  const sovs = (i) => retter[i].g.titel !== null && (RE_TILRET.test(renTitel(retter[i].g.titel)) || RE_SOVSNAVN.test(retter[i].g.titel));
+  for (const G of [A, B]) {
+    let nu = 0, udenSovs = 0;
+    for (const g of G) {
+      if (ejer.has(g)) { nu = ejer.get(g); if (!sovs(nu)) udenSovs = nu; continue; }
+      const a = G === B ? A.find((x) => par.get(x) === g) : null;
+      ejer.set(g, a ? ejer.get(a) : g.titel !== null && RE_RETDEL.test(renTitel(g.titel)) ? nu : udenSovs);
+    }
+  }
+  return retter.map((r, i) => ({ ...k, navn: navnPaa(r), ingredienser: uden(I.filter((g) => ejer.get(g) === i)), trin: uden(T.filter((g) => ejer.get(g) === i)) }));
+}
+
 // billeder: [{ bredde, hoejde, linjer: [{ tekst, konf, x0, y0, y1, portioner? }] }]
-export function lavKladde(billeder) {
+export const lavKladde = (billeder) => samlDele(samlBilleder(billeder).map((d, i, alle) => tolkDel(d, i, alle)));
+
+// Som lavKladde, men med én kladde for hver ret på billederne.
+export function lavKladder(billeder) {
   const dele = samlBilleder(billeder).map((d, i, alle) => tolkDel(d, i, alle));
+  // Har billederne hver sit navn og hver sine ingredienser og trin, er det hele opskrifter hver for sig.
+  const hold = [];
+  for (const d of dele.filter((x) => x.navn)) {
+    // "Glasur" på sit eget billede følger med kagen. "Brownie med frosting" er en hel opskrift.
+    const m = d.navn.match(RE_RETDEL);
+    const h = hold.find((x) => ligner(x.navn, d.navn)) || (m && m.index === 0 ? hold[hold.length - 1] : null);
+    if (h) h.dele.push(d); else hold.push({ navn: d.navn, dele: [d] });
+  }
+  const hele = hold.length > 1 && hold.every((h) => h.dele.some((d) => d.ingredienser.some((x) => x.type === 'vare')) && h.dele.some((d) => d.trin.some((x) => x.type === 'trin')));
+  if (hele) for (const d of dele.filter((x) => !x.navn)) {
+    // Et billede uden navn hører til den opskrift, hvor trinnenes numre fortsætter. Ellers spørges der.
+    const nr = (d.trin.find((x) => x.nr) || {}).nr;
+    const passer = hold.filter((h) => nr > 1 && Math.max(...h.dele.flatMap((o) => o.trin.map((x) => x.nr || 0))) === nr - 1);
+    const h = passer.length === 1 ? passer[0] : hold[Math.max(0, hold.findLastIndex((o) => dele.indexOf(o.dele[0]) < dele.indexOf(d)))];
+    if (passer.length !== 1) for (const x of [d.ingredienser[0], d.trin[0]]) if (x && !x.tvivl) x.tvivl = { slags: 'laest', tekst: 'Hører denne linje med i opskriften?' };
+    h.dele.push(d);
+  }
+  return (hele ? hold.map((h) => h.dele) : [dele]).flatMap((x) => delRetter(samlDele(x)));
+}
+
+function samlDele(dele) {
   const p = dele.find((d) => d.portioner);
   const navn = (dele.find((d) => d.navn) || { navn: '' }).navn;
   const rens = ({ type, tekst, tvivl }) => (tvivl ? { type, tekst, tvivl } : { type, tekst });

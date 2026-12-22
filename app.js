@@ -1,4 +1,4 @@
-import { lavKladde, lavVarer, laesVare, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
+import { lavKladder, omregn, lavVarer, laesVare, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
 import { laesBilleder } from './aflaes.js';
 import * as lager from './lager.js';
 
@@ -73,8 +73,8 @@ function visOpskrifter() {
     h('button', { class: 'stor', type: 'button', onclick: () => vaelg.click() }, 'Ny opskrift fra screenshots'),
     sorteret.length
       ? h('ul', { class: 'opskrifter' }, sorteret.map((o) => h('li', {}, h('a', { class: 'kort', href: `#/opskrift/${o.id}` }, h('strong', {}, o.navn), h('span', {}, portionstekst(o.portioner))))))
-      : h('p', { class: 'tom' }, 'Vælg alle de screenshots, der hører til samme opskrift. Appen læser dem og samler dem til én opskrift.'),
-    sorteret.length > 0 && h('a', { class: 'knap', href: '#/vaelg' }, 'Lav indkøbsliste'),
+      : h('p', { class: 'tom' }, 'Vælg alle de screenshots, der hører til samme opskrift. Appen læser dem og samler dem. Står der flere retter, bliver hver ret til sin egen opskrift.'),
+    sorteret.length > 0 && h('a', { class: 'knap', href: '#/vaelg' }, 'Vælg, hvad du skal lave'),
     h('section', { class: 'backup' },
       h('h2', {}, 'Backup'),
       h('p', {}, 'Opskrifterne ligger kun på denne telefon. Gem en backupfil, så du kan hente dem ind igen.'),
@@ -98,8 +98,10 @@ async function laes(filer) {
       if (nr) tekst.textContent = `Læser billede ${nr} af ${filer.length} …`;
       maaler.value = nr ? (nr - 1 + andel) / filer.length : 0;
     });
-    const k = lavKladde(billeder);
-    kladde = { navn: k.navn, portioner: k.portioner, tjekPortioner: k.tjekPortioner, ingredienser: k.ingredienser, trin: k.trin };
+    const retter = lavKladder(billeder);
+    const k = retter[0];
+    // Hver ret ses igennem og gemmes for sig. De næste venter i "resten".
+    kladde = { ...k, nr: 1, antal: retter.length, resten: retter.slice(1) };
     await lager.gem('kladde', kladde);
     if (!k.ingredienser.length && !k.trin.length) besked('Jeg kunne ikke finde ingredienser eller fremgangsmåde på billederne.', true);
     tegn();
@@ -206,7 +208,7 @@ function visRet() {
     oninput: () => { k.portioner = portioner.value; k.tjekPortioner = false; kladdeAendret(); } });
 
   saet(
-    h('header', {}, h('h1', {}, 'Se og ret')),
+    h('header', {}, h('h1', {}, 'Se og ret'), k.antal > 1 && h('p', {}, `Opskrift ${k.nr} af ${k.antal}`)),
     tvivl > 0 && h('p', { class: 'obs' }, tvivl === 1 ? 'Der er 1 gul linje, jeg er i tvivl om.' : `Der er ${tvivl} gule linjer, jeg er i tvivl om.`),
     h('label', { htmlFor: 'navn' }, 'Navn'), navn,
     !k.navn && !k.id && h('p', { class: 'hjaelp' }, 'Navnet fandt jeg ikke på billederne.'),
@@ -228,14 +230,19 @@ function visRet() {
 function hoejde(t) { t.style.height = 'auto'; t.style.height = `${t.scrollHeight + 2}px`; }
 function gentegn() { const y = scrollY; tegn(); scrollTo(0, y); }
 
+let skiftet = 0; // et hurtigt ekstra tryk på Gem må ikke gemme den næste opskrift uset
 async function lukKladde() {
   clearTimeout(gemUr);
   gemUr = null;
-  await lager.gem('kladde', null);
-  kladde = null;
+  const [naeste, ...resten] = (kladde && kladde.resten) || [];
+  const ny = naeste ? { ...naeste, nr: kladde.nr + 1, antal: kladde.antal, resten } : null;
+  await lager.gem('kladde', ny);
+  kladde = ny;
+  if (ny) skiftet = Date.now();
 }
 
 async function gemOpskrift() {
+  if (Date.now() - skiftet < 800) return;
   const k = kladde;
   const stop = (el, tekst) => { el.scrollIntoView({ block: 'center' }); if (el.focus) el.focus({ preventScroll: true }); throw new Error(tekst); };
   const navn = k.navn.trim();
@@ -252,17 +259,19 @@ async function gemOpskrift() {
   opskrifter = [...opskrifter.filter((x) => x.id !== o.id), o];
   await lukKladde();
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
-  erstat(`#/opskrift/${o.id}`);
-  besked('Opskriften er gemt.');
+  erstat(k.antal > 1 ? '#/' : `#/opskrift/${o.id}`);
+  besked(kladde ? 'Opskriften er gemt. Her er den næste.' : 'Opskriften er gemt.');
 }
 
-/* ---------- Vælg opskrifter til indkøbslisten ---------- */
+/* ---------- Vælg opskrifter til madlavning og indkøbsliste ---------- */
 
 const valgt = new Map(); // id -> portioner
 
 function visVaelg() {
   for (const id of valgt.keys()) if (!opskrifter.some((o) => o.id === id)) valgt.delete(id);
   const sorteret = [...opskrifter].sort((a, b) => a.navn.localeCompare(b.navn, 'da'));
+  // Valget står i adressen, så siden er der endnu, hvis telefonen lukker appen under madlavningen.
+  const se = h('button', { type: 'button', class: 'stor', disabled: !valgt.size, onclick: () => { location.hash = `#/samlet/${[...valgt].map(([id, p]) => `${id}:${p}`).join(',')}`; } }, 'Se opskrifterne samlet');
   const lav = h('button', { type: 'button', class: 'stor', disabled: !valgt.size, onclick: enGang(lavListe) }, 'Lav indkøbsliste');
   saet(
     h('header', {}, h('a', { class: 'tilbage', href: '#/' }, 'Opskrifter'), h('h1', {}, 'Hvad skal du lave?')),
@@ -273,11 +282,32 @@ function visVaelg() {
         h('button', { type: 'button', 'aria-label': `Flere portioner af ${o.navn}`, onclick: () => skift(1) }, '+'));
       const boks = h('input', { type: 'checkbox', checked: valgt.has(o.id), onchange: () => { if (boks.checked) valgt.set(o.id, o.portioner); else valgt.delete(o.id); vis(); } });
       const skift = (d) => { valgt.set(o.id, Math.max(1, (d > 0 ? Math.floor(valgt.get(o.id)) : Math.ceil(valgt.get(o.id))) + d)); vis(); };
-      const vis = () => { styr.hidden = !valgt.has(o.id); tal.textContent = portionstekst(valgt.get(o.id) ?? o.portioner); lav.disabled = !valgt.size; };
+      const vis = () => { styr.hidden = !valgt.has(o.id); tal.textContent = portionstekst(valgt.get(o.id) ?? o.portioner); lav.disabled = se.disabled = !valgt.size; };
       vis();
       return h('li', { class: 'kort' }, h('label', {}, boks, h('span', {}, o.navn)), styr);
     })),
-    lav);
+    se, lav);
+}
+
+// De valgte opskrifter vist sammen. Kombinationen gemmes ikke.
+function visSamlet(valg) {
+  const valgte = (valg || '').split(',').map((x) => { const [id, p] = x.split(':'); return { o: opskrifter.find((y) => y.id === id), p: Number(p) }; }).filter((x) => x.o && x.p > 0 && x.p < 1e6);
+  if (!valgte.length) return erstat('#/vaelg');
+  for (const { o, p } of valgte) valgt.set(o.id, p);
+  saet(
+    h('header', {}, h('a', { class: 'tilbage', href: '#/vaelg' }, 'Hvad skal du lave?'), h('h1', {}, valgte.map(({ o }) => o.navn).join(' + '))),
+    h('h2', {}, 'Ingredienser'),
+    valgte.map(({ o, p }) => [
+      h('h3', {}, `${o.navn}, ${portionstekst(p)}`),
+      h('ul', { class: 'ingredienser' }, o.ingredienser.map((x) => (x.type === 'overskrift' ? h('li', { class: 'del' }, x.tekst) : h('li', {}, omregn(x.tekst, o.portioner, p)))))]).flat(),
+    h('h2', {}, 'Fremgangsmåde'),
+    valgte.map(({ o, p }) => {
+      let nr = 0;
+      return [
+        h('h3', {}, o.navn),
+        p !== o.portioner && o.trin.some((x) => /\d/.test(x.tekst)) && h('p', { class: 'hjaelp' }, `Mængder i trinnene gælder ${portionstekst(o.portioner)}.`),
+        h('div', { class: 'trinliste' }, o.trin.map((x) => (x.type === 'overskrift' ? h('h4', {}, x.tekst) : h('div', {}, h('b', {}, String(++nr)), h('p', {}, x.tekst)))))];
+    }).flat());
 }
 
 async function lavListe() {
@@ -339,6 +369,7 @@ function tegn() {
   if (kladde) visRet();
   else if (navn === 'opskrift') visOpskrift(id);
   else if (navn === 'vaelg') visVaelg();
+  else if (navn === 'samlet') visSamlet(id);
   else if (navn === 'liste') visListe();
   else visOpskrifter();
   const faner = document.querySelectorAll('#faner a');
