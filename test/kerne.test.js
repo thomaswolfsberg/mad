@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup, delRetter, lavKladder, omregn, omregnTrin } from '../kerne.js';
+import { laesVare, laesTal, lavVarer, findAfdeling, lavKladde, ret, laesPortioner, lavBackup, laesBackup, delRetter, lavKladder, omregn, omregnTrin, soegeord, nemligAdresse } from '../kerne.js';
 
 const op = (portioner, ...tekster) => ({ navn: 'x', portioner, trin: [], ingredienser: tekster.map((tekst) => ({ type: 'vare', tekst })) });
 const liste = (...valg) => lavVarer(valg.map(([o, p]) => ({ opskrift: o, portioner: p || o.portioner }))).map((v) => `${v.maengde} ${v.navn}`.trim());
@@ -490,4 +490,12 @@ test('mængder i trinnene: ovn, forme, stykstørrelser og småord i varenavne', 
   assert.equal(halv('Tilsæt 200 g mel en spiseskefuld ad gangen.'), 'Tilsæt 100 g mel en spiseskefuld ad gangen.');
   assert.equal(halv('Skrab kernerne ud med en ske eller en teske.'), 'Skrab kernerne ud med en ske eller en teske.');
   assert.equal(halv('Smør 1 tsk. ketchup på hver bolle, og læg 1 skive ost på.'), 'Smør 1 tsk. ketchup på hver bolle, og læg 1 skive ost (ikke regnet om) på.');
+});
+
+test('søgeord og adresse til nemlig.com: varens navn uden mængde og enhed', () => {
+  for (const [t, v] of [['200 g tofu', 'tofu'], ['mælk 1 l', 'mælk'], ['3 fed hvidløg', 'hvidløg'], ['hvidløgsfed', 'hvidløg'], ['4 x 4 cm ingefær', 'ingefær'], ['tomater (400 g)', 'tomater'], ['2 dåser hakkede tomater à 400 g', 'hakkede tomater'],
+    ['kylling på 1500 g', 'kylling'], ['1 blomkål på ca. 800 g', 'blomkål'], ['laksefileter à ca. 125 g', 'laksefileter'], ['4 bøffer af ca. 200 g', 'bøffer'], ['kylling ca. 1 kg', 'kylling'],
+    ['2 x rugbrød', 'rugbrød'], ['bananer x 6', 'bananer'], ['saft af 1 citron', 'citron'], ['2 stk. à 200 g laks', 'laks'], ['Til servering: 200 g ris', 'ris'], ['Mel: 500 g', 'Mel'], ['æg: 10', 'æg'], ['Løg: 1 stort', 'Løg'], ['2 dl fløde eller 1 dl mælk', 'fløde'], ['et drys salt', 'salt'], ['saft af 2-3 citroner', 'citroner'], ['cola 6 x 33 cl', 'cola'], ['vitamin a', 'vitamin a'], ['olie til stegning', 'olie'], ['7-up', '7-up'], ['38% piskefløde', '38% piskefløde'], ['kaffe', 'kaffe'], ['20 g', '20 g']]) assert.equal(soegeord(t), v, t);
+  assert.equal(nemligAdresse('2 rødløg'), 'https://www.nemlig.com/?search=r%C3%B8dl%C3%B8g');
+  for (const t of ['æg', 'crème fraîche 18 %', "Ben & Jerry's", 'C&A? + #1']) assert.equal(new URL(nemligAdresse(t)).searchParams.get('search'), t);
 });

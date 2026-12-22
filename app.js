@@ -1,4 +1,4 @@
-import { lavKladder, omregn, omregnTrin, lavVarer, laesVare, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
+import { lavKladder, omregn, omregnTrin, lavVarer, laesVare, soegeord, nemligAdresse, findAfdeling, AFDELINGER, lavBackup, laesBackup, skrivTal } from './kerne.js';
 import { laesBilleder } from './aflaes.js';
 import * as lager from './lager.js';
 
@@ -351,7 +351,8 @@ function visListe() {
           v.hakket = boks.checked;
           try { await lager.gem('liste', liste); } catch (e) { v.hakket = boks.checked = !boks.checked; throw new Error('Kunne ikke gemme på telefonen.'); }
         }) });
-        return h('li', {}, h('label', {}, boks, h('span', { class: 'vare' }, v.maengde && h('b', {}, v.maengde), v.maengde ? ' ' : '', v.navn, v.note && h('small', {}, v.note))));
+        return h('li', {}, h('label', {}, boks, h('span', { class: 'vare' }, v.maengde && h('b', {}, v.maengde), v.maengde ? ' ' : '', v.navn, v.note && h('small', {}, v.note))),
+          h('a', { class: 'nemlig', href: nemligAdresse(v.navn), target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Søg efter ${soegeord(v.navn)} på nemlig.com` }, 'nemlig.com'));
       })));
     }) : h('p', { class: 'tom' }, 'Listen er tom.'),
     opskrifter.length > 0 && h('a', { class: 'knap', href: '#/vaelg' }, varer.length ? 'Lav ny liste fra opskrifter' : 'Lav liste fra opskrifter'));

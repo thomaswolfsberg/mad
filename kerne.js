@@ -261,6 +261,43 @@ export function lavVarer(valg) {
   });
 }
 
+// Det, der søges efter i en netbutik: varens navn uden mængde, enhed og anvendelse.
+const RE_SAFT = new RegExp(`^(?:(?:fint?)?reven?t?\\s+)?(?:saft|saften|skal|skallen)(?:\\s+og\\s+(?:saft|skal))?\\s+(?:af|fra)\\s+(?:ca\\.?\\s+)?(?:(?:en halv|en|et|to|${TAL}(?:\\s*[-–]\\s*${TAL})?)\\s+)?(?=\\p{L})`, 'iu');
+const RE_LIDT = /^(?:(?:en|et)\s+)?(?:(?:lille|god|stor|stort)\s+)?(?:smule|klat|sjat|skvæt|drys|anelse|håndfuld|knivspids|nip|par|lidt)\s+(?!til(?!\p{L}))(?=\p{L})/iu;
+const RE_VAEGT_FOER = new RegExp(`^(?:[àáa]\\s*)?(?:ca\\.?\\s*)?${TAL}\\s*(?:[x×]\\s*${TAL}\\s*)?(?:g|gram|kg|ml|cl|dl|l|liter|cm)\\.?\\s+(?=\\p{L})`, 'iu');
+const RE_VAEGT_EFTER = new RegExp(`(?:\\s(?:[àáa]|på|af))?(?:\\s+(?:ca\\.?|cirka))?\\s+${TAL}\\s*(?:g|gram|kg|ml|cl|dl|l|liter|cm)(?!\\p{L}).*$`, 'iu');
+export function soegeord(navn) {
+  // "Til servering: 200 g ris" er ris, men "Mel: 500 g" er mel.
+  const kolon = navn.match(/^([^:\d]{2,30}):\s+(\S.*)$/);
+  if (kolon) {
+    const e = laesVare(kolon[2]);
+    const rest = e.navn.replace(/^(?:[\s,.\d½¼¾⅓⅔⅛]|(?:ca|cirka|stk|stor|stort|store|lille|små|hel|helt|hele|rød|røde|grøn|grønne|gul|gule|moden|modne)(?!\p{L}))+/iu, '');
+    if (!/\p{L}/u.test(rest) || e.navn.startsWith(',') || /^(?:efter (?:smag|behov)|lidt)$/i.test(rest)) navn = kolon[1];
+    else if (e.min !== null || /^(?:til |tilbehør|topping|pynt|servering)/i.test(kolon[1])) navn = kolon[2];
+  }
+  // "2 x rugbrød" og "bananer x 6" er antal.
+  const tekst = navn.replace(/^\s*\d+\s*[x×]\s+(?=\p{L})/iu, '').replace(/(\p{L})\s+[x×]\s*\d+\s*$/iu, '$1');
+  const v = laesVare(tekst);
+  // "7-up" og "6-korns brød" begynder ikke med en mængde.
+  const foerst = !v.enhed && /^\s*\d+-?\p{L}/u.test(tekst) ? tekst.trim() : v.navn;
+  const t = foerst
+    .replace(/\([^()]*\)/g, ' ')
+    .replace(RE_VAEGT_FOER, '')
+    .replace(RE_SAFT, '')
+    .replace(RE_LIDT, '')
+    .replace(RE_VAEGT_EFTER, '')
+    .replace(/(?:\s(?:[àáa]|på|af))?\s+(?:ca\.?|cirka)\s*$/i, '')
+    .replace(/\s+\d+\s*[x×]\s*(?:\d.*)?$/i, '') // "cola 6 x 33 cl"
+    .replace(v.min === null ? /\s(?:på|af)\s*$/i : /\s(?:[àáa]|på|af)\s*$/i, '')
+    .replace(/\s+pr\.?\s*(?:person|pers|portion|mand|næse).*$/i, '')
+    .replace(/\s+(?:til (?:stegning|friture|pynt|servering|pensling|drys|formen|panden)|efter smag)(?!\p{L}).*$/iu, '')
+    .replace(/\s+(?:eller|og|samt|plus|\+|&|[-–])(?:\s+lidt)?\s*$/i, '')
+    .replace(/\s+/g, ' ').trim() || foerst;
+  return /^hvidløgsfed$/i.test(t) ? 'hvidløg' : t;
+}
+
+export const nemligAdresse = (navn) => `https://www.nemlig.com/?search=${encodeURIComponent(soegeord(navn))}`;
+
 // Én ingrediens regnet om til et andet antal portioner.
 export function omregn(tekst, fra, til) {
   if (fra === til) return tekst;

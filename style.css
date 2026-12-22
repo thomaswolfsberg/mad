@@ -76,7 +76,9 @@ input[type=checkbox] { flex: none; width: 28px; height: 28px; margin: 0; accent-
 .afdeling h2 { margin-bottom: 4px; }
 .varer { background: var(--flade); border: 1px solid var(--streg); border-radius: 10px; }
 .varer li + li { border-top: 1px solid var(--streg); }
-.varer label { display: flex; gap: 14px; align-items: center; margin: 0; padding: 11px 14px; min-height: 52px; font-weight: 400; cursor: pointer; }
+.varer li { display: flex; align-items: stretch; }
+.varer .nemlig { flex: none; display: flex; align-items: center; padding: 0 14px; border-left: 1px solid var(--streg); font-size: 14px; }
+.varer label { flex: 1; min-width: 0; display: flex; gap: 14px; align-items: center; margin: 0; padding: 11px 14px; min-height: 52px; font-weight: 400; cursor: pointer; }
 .varer small { display: block; color: var(--svag); }
 .varer input:checked + .vare { color: var(--svag); text-decoration: line-through; }
 
