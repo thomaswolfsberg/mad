@@ -190,7 +190,9 @@ for (const [afd, ord] of Object.entries(ORD)) {
   for (const o of ord.split(' ')) for (const f of new Set([o, TIL_FLERTAL.get(o) || o])) ORDLISTE.push([f, afd]);
 }
 
+const harMadord = (w) => ORDLISTE.some(([o]) => w === o || stamme(w) === stamme(o) || (o.length >= 4 && w.endsWith(o)));
 const ENDELSER = new Set(['løg', 'kål', 'ost']);
+const harKendtOrd = (t) => (t.toLowerCase().match(/\p{L}+/gu) || []).some((w) => findEnhed(w) || ORDLISTE.some(([o]) => w === o || ((o.length >= 4 || ENDELSER.has(o)) && w.endsWith(o))));
 const KENDTE_ORD = new Set(ORDLISTE.map(([o]) => o));
 
 export function findAfdeling(navn, enhed, note = '') {
@@ -308,17 +310,22 @@ export function ligner(a, b) {
 
 const RE_ADRESSE = /https?:|www\.|\b[\w-]+\.(?:dk|com|se|no|net|org)(?:\/|\b)/i;
 const RE_TRIN = /^(\d{1,2})\s?[.):]\s*(?=\p{L})/u;
+// Knapper og reklamer, der står alene på en linje.
+const RE_STOEJ = /^(annonce|reklame|sponsoreret|del|del opskrift(en)?|del med (en ven|venner|andre)|facebook|instagram|pinterest|sponsoreret indhold|bedøm denne opskrift|køb i nemlig|print|udskriv|print opskrift(en)?|gem|gem opskrift(en)?|læs mere|vis mere|se mere|se video|se alle|åbn i app|log ind|søg|menu|tilbage|følg|følg os( på \p{L}+)?|del på \p{L}+|synes godt om|tillad( alle)?( cookies)?|start madlavning|kopi[eé]r|svar|vis flere? opskrifter|køb ingredienser(ne)?|(tilføj|føj) .{0,20}(indkøbsliste|indkøbslisten|kurv|kurven|favoritter)|læg i (indkøbs)?kurv|hold skærmen tændt|(spring|hop) til opskrift(en)?|skriv en kommentar[ .…]*|accepter( alle)?( cookies)?|bedøm opskriften)$/iu;
+const RE_REKLAME = /^(foto|læs også|se også)\s*:|\brabat\b|\bnyhedsbrev|^vi bruger cookies|\d\s*(anmeldelser|stemmer|kommentarer)\b|^(kalorier|energi|protein|fedt|kulhydrat(er)?|kostfibre)\s*:?\s*\d[\d.,]*\s*(g|kcal|kj|%)?$/i;
+const erStoej = (t) => (/^\p{Lu}/u.test(t) && RE_STOEJ.test(t)) || RE_REKLAME.test(t);
 const TAETHED = 9; // tilladt højdeforskel mellem samme linje på to billeder (bredden er sat til 1000)
 
 export function klargoer(billede) {
   const s = 1000 / billede.bredde;
   const behold = (l) => {
+    if ((l.spredt && !l.portioner && !harMaengde(l.tekst) && !RE_PORTION.test(l.tekst) && !(l.tekst.match(/\p{L}{3,}/gu) || ['-']).every(harKendtOrd)) || erStoej(l.tekst)) return false;
     // Telefonens statuslinje: øverst på billedet og med klokkeslæt eller ulæselige tegn.
     const status = l.y0 < 85 && !laesVare(l.tekst).enhed && (/^\D{0,3}\d{1,2}[.:]\d{2}/.test(l.raa) || l.konf < 35);
     return !status && !RE_ADRESSE.test(l.raa);
   };
   const linjer = billede.linjer
-    .map((l) => ({ raa: l.tekst.trim(), tekst: ret(l.tekst), konf: l.konf, x: l.x0 * s, y0: l.y0 * s, y1: l.y1 * s, skaerm: l.y0 * s, portioner: l.portioner, broek: l.broek, kant: l.y0 * s < 12 || l.y1 * s > billede.hoejde * s - 12 }))
+    .map((l) => ({ raa: l.tekst.trim(), tekst: ret(l.tekst), konf: l.konf, x: l.x0 * s, y0: l.y0 * s, y1: l.y1 * s, skaerm: l.y0 * s, portioner: l.portioner, broek: l.broek, spredt: l.spredt, kant: l.y0 * s < 12 || l.y1 * s > billede.hoejde * s - 12 }))
     .filter((l) => l.raa)
     .filter(behold)
     .sort((a, b) => a.y0 - b.y0);
@@ -425,8 +432,24 @@ function proevForskydning(a, b, dy) {
   return { point, linjer: [...start, ...midte, ...slut] };
 }
 
+// En fast menu øverst eller nederst står samme sted på flere skærmbilleder.
+function udenMenuer(dele, billeder) {
+  const samme = (l, o) => Math.abs(l.y0 - o.y0) <= TAETHED && ligner(l.tekst, o.tekst);
+  return dele.map((L, i) => {
+    const hoejde = billeder[i].hoejde * 1000 / billeder[i].bredde;
+    const andre = dele.filter((M, j) => j !== i && M.filter((o) => L.some((l) => samme(l, o))).length < 0.6 * Math.min(L.length, M.length));
+    // Under "Ingredienser" eller "Fremgangsmåde" står opskriften og ikke en menu.
+    const titel = L.find((l) => RE_ING.test(l.tekst) || RE_FREM.test(l.tekst));
+    // En tydeligt større linje er opskriftens navn og ikke en menu.
+    const normal = median(L.map((l) => l.y1 - l.y0));
+    const erMenu = (l) => l.y1 - l.y0 < 1.35 * normal && ((l.y0 < 0.15 * hoejde && !(titel && titel.y0 < l.y0)) || l.y1 > 0.9 * hoejde) && !harMaengde(l.tekst) && !RE_ING.test(l.tekst) && !RE_FREM.test(l.tekst)
+      && !harKendtOrd(l.tekst) && andre.some((M) => M.some((o) => samme(l, o)));
+    return L.filter((l) => !erMenu(l));
+  });
+}
+
 export function samlBilleder(billeder) {
-  const dele = billeder.map(klargoer);
+  const dele = udenMenuer(billeder.map(klargoer), billeder);
   for (;;) {
     let bedst = null;
     for (let i = 0; i < dele.length; i++) for (let j = i + 1; j < dele.length; j++) {
@@ -460,8 +483,6 @@ const portionsInterval = (t) => { const m = t.match(/^(?:til\s+)?(\d{1,2})\s*(?:
 
 // "1 dl ris pr. person" og "½ portion pizzadej" er varer og ikke antallet af portioner.
 const erPortionsvare = (l) => !l.portioner && harMaengde(l.tekst) && !laesPortioner(l.tekst) && /\p{L}{3}/u.test(laesVare(l.tekst).navn.replace(/portion(er)?|person(er)?|\bpers\b|antal|til/giu, ''));
-
-const usikkerTekst = (l) => (l.kant ? 'Linjen er skåret over på billedet. Ret eller fjern den.' : 'Læst usikkert. Se efter på dit billede.');
 
 const median = (a) => (a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 0);
 const erStore = (t) => bogstaver(t) >= 3 && t === t.toUpperCase() && !/\d/.test(t);
@@ -499,7 +520,39 @@ function findOverskrifter(linjer) {
   return [L, type];
 }
 
-function tolkDel(linjer, nr, alle) {
+// Volapyk er tegn uden et eneste ord, der ligner et rigtigt ord.
+const RE_BLANDET = /\p{Ll}\p{Lu}|\p{Lu}{2}\p{Ll}/u;
+function erVolapyk(l) {
+  if (l.konf >= 60) return false;
+  const ord = l.tekst.match(/\p{L}+/gu) || [];
+  const kendt = harKendtOrd(l.tekst) && (ord.length === 1 || harKendtOrd(ord.filter((w) => w.length >= 3).join(' ')));
+  if (kendt) return false;
+  if (l.konf >= 35 && !ord.some((w) => w.length >= 4 && RE_BLANDET.test(w))) return false;
+  return !ord.some((w) => w.length >= 3 && /[aeiouyæøå]/i.test(w) && /[^aeiouyæøå]/i.test(w) && !RE_BLANDET.test(w));
+}
+
+// Linjer, der er skåret over af kanten eller en menu, og ren volapyk skæres fra.
+function udenRester(linjer) {
+  const normal = median(linjer.map((l) => l.y1 - l.y0));
+  const erRest = (l) => {
+    const h = l.y1 - l.y0;
+    if (h < 0.5 * normal) return true;
+    if (l.kant) return h < 0.8 * normal || l.konf < 35 || (l.konf < 60 && !harMaengde(l.tekst) && !harKendtOrd(l.tekst));
+    return erVolapyk(l);
+  };
+  const ud = [];
+  for (const l of linjer) {
+    if (!erRest(l)) ud.push({ ...l });
+    else if (ud.length) {
+      if (!ud[ud.length - 1].hul && l.y0 - ud[ud.length - 1].y1 < 1.2 * normal) ud[ud.length - 1].brudt = true;
+      ud[ud.length - 1].hul = true;
+    }
+  }
+  return ud;
+}
+
+function tolkDel(alleLinjer, nr, alle) {
+  const linjer = udenRester(alleLinjer);
   const r = { navn: '', portioner: null, tjekPortioner: false, ingredienser: [], trin: [] };
   const [L, type] = findOverskrifter(linjer);
   const foerste = type.findIndex(Boolean);
@@ -577,10 +630,8 @@ function tolkDel(linjer, nr, alle) {
     else if (tilstand === 'trin') trin.push(l);
   });
 
-  // Dårligt læste linjer vises med gult, så intet forsvinder. Kun rester uden ord udelades.
-  const ulaeselig = (l) => l.konf < 35 && !harMaengde(l.tekst) && bogstaver(l.tekst) < 3;
-  tolkIngredienser(ing.filter((l) => !ulaeselig(l)), r, nr);
-  tolkTrin(trin.filter((l) => !ulaeselig(l)), r, nr);
+  tolkIngredienser(ing, r, nr);
+  tolkTrin(trin, r, nr);
   return r;
 }
 
@@ -589,7 +640,7 @@ function tolkIngredienser(L, r, nr) {
   for (const l of L) l.tekst = l.tekst.replace(/^(\d+)(?=(\p{L}{2,}))/u, (hel, tal, ord) => (KENDTE_ORD.has(ord.toLowerCase()) ? tal + ' ' : hel));
   const vx = median(med.map((l) => l.x));
   const afst = L.slice(1).map((l, i) => l.y0 - L[i].y1);
-  const normal = median(afst);
+  const normal = median(afst.filter((g, i) => !L[i].hul));
   const altStort = med.length > 0 && med.filter((l) => l.tekst === l.tekst.toUpperCase()).length > med.length / 2;
   L.forEach((l, i) => {
     const t = l.tekst, gab = i ? afst[i - 1] : Infinity;
@@ -602,14 +653,14 @@ function tolkIngredienser(L, r, nr) {
       const overskrift = (erStore(t) && !altStort) || /:$/.test(t) || /^til\s+\p{L}+(en|et|ne|ing|n)$/iu.test(t)
         || (/^\p{Lu}/u.test(t) && t.length < 40 && naesteMed && med.length > 1 && (vx - l.x > 15 || gab > 1.8 * normal) && !med.some((m) => /^[^\p{L}]*\p{Lu}/u.test(laesVare(m.tekst).navn) && Math.abs(m.x - l.x) < 15 && gab <= 1.8 * normal));
       if (overskrift && !erStore(t) && KENDTE_ORD.has(t.toLowerCase())) {
-        r.ingredienser.push({ type: 'vare', tekst: t, del: nr, tvivl: { slags: 'laest', tekst: 'Er det en ingrediens? Hvis det er en overskrift, så fjern linjen.' } });
+        r.ingredienser.push({ type: 'vare', tekst: t, del: nr, tvivl: { slags: 'laest', tekst: ER_OVERSKRIFT } });
         return;
       }
-      if (overskrift) { r.ingredienser.push({ type: 'overskrift', tekst: t.replace(/:$/, ''), del: nr, ...(l.konf < 60 && { tvivl: { slags: 'laest', tekst: usikkerTekst(l) } }) }); return; }
+      if (overskrift) { r.ingredienser.push({ type: 'overskrift', tekst: t.replace(/:$/, ''), del: nr, ...(l.konf < 60 && { tvivl: { slags: 'laest', tekst: 'Læst usikkert. Se efter på dit billede.' } }) }); return; }
       // En lang vare, der er brudt over to linjer, står tættere end to varer.
       if (forrige && forrige.type === 'vare' && /^[\p{Ll}(]/u.test(t) && normal > 0 && gab < 0.7 * normal) {
         forrige.tekst += ' ' + t;
-        if (l.konf < 60) forrige.tvivl = { slags: 'laest', tekst: usikkerTekst(l) };
+        if (l.konf < 60) forrige.tvivl = { slags: 'laest', tekst: 'Læst usikkert. Se efter på dit billede.' };
         return;
       }
     }
@@ -621,7 +672,7 @@ function tolkIngredienser(L, r, nr) {
     else if (l.uens) raekke.tvivl = { slags: 'laest', tekst: `Læst forskelligt på to billeder. Det andet sted står: "${l.uens}"` };
     else if (alene) raekke.tvivl = { slags: 'laest', tekst: 'Mængden står alene. Skriv varen her, eller fjern linjen.' };
     else if (l.gaet) raekke.tvivl = { slags: 'laest', tekst: 'Hører denne linje med i opskriften?' };
-    else if (usikker) raekke.tvivl = { slags: 'laest', tekst: usikkerTekst(l) };
+    else if (usikker) raekke.tvivl = { slags: 'laest', tekst: 'Læst usikkert. Se efter på dit billede.' };
     r.ingredienser.push(raekke);
   });
 }
@@ -639,7 +690,7 @@ function tolkTrin(L, r, nr) {
     const t = l.tekst, gab = i ? afst[i - 1] : Infinity;
     if (/^(?:trin\s*)?\d{1,2}\s*[.):]?$/i.test(l.raa)) { nyt = true; return; }
     if (l.overskrift) { r.trin.push({ type: 'overskrift', tekst: t, del: nr }); nyt = true; return; }
-    const tvivl = l.uens ? { slags: 'laest', tekst: `Læst forskelligt på to billeder. Det andet sted står: "${l.uens}"` } : l.konf < 60 ? { slags: 'laest', tekst: usikkerTekst(l) } : null;
+    const tvivl = l.uens ? { slags: 'laest', tekst: `Læst forskelligt på to billeder. Det andet sted står: "${l.uens}"` } : l.konf < 60 ? { slags: 'laest', tekst: 'Læst usikkert. Se efter på dit billede.' } : null;
     if (!bogstaver(t)) return;
     const forrige = r.trin[r.trin.length - 1];
     const m = t.match(RE_TRIN);
@@ -664,6 +715,9 @@ function tolkTrin(L, r, nr) {
     r.trin.push(raekke);
     nyt = false;
   });
+  // Er resten af det sidste trin skåret fra, mangler slutningen.
+  const sidste = r.trin[r.trin.length - 1], l = L[L.length - 1];
+  if (l && l.brudt && sidste && sidste.type === 'trin' && !sidste.tvivl && !/[.!?)]$/.test(sidste.tekst)) sidste.tvivl = { slags: 'laest', tekst: 'Slutningen af dette trin er ikke på billedet.' };
 }
 
 const vareId = (t) => { const v = laesVare(t); return `${vareNoegle(v.navn)}|${v.min}|${v.max}|${v.enhed ? v.enhed.ental : ''}`; };
@@ -740,18 +794,121 @@ function samlTrin(dele) {
   return ud;
 }
 
+/* ---------- Ingredienser og fremgangsmåde skal passe sammen ---------- */
+
+// Overskrifter, der ikke er navnet på en selvstændig ret. Dem skæres der aldrig i.
+const RE_FAELLES = /^(til )?(server|servér|anret|nydes|ved siden af|tilbehør|samling|montering|bagning|stegning|forberedelse|tilberedning|klargøring|afslutning|dekor|finish|slut|sidst|øvrig|desuden|derudover|andet|diverse|hertil|dertil|ekstra|basisvarer|det skal du selv|evt|eventuel|generelt|sådan|dag \d|trin \d)/i;
+const RE_DEL = /^(til )?(pynt|topping|drys|lag$|(kød|fisk)(et|en)?$|(hoved)?ret(ten)?$|grønt|grøntsager|krydderi|garnitur)|(rub|krydderi|krydderiblanding|krydderblanding|marinade|marinaden|lage|fyld|fyldet|topping|frosting|glasur|glasuren|crumble|drys|pynt)$/i;
+// Dele, der hører til en ret, når trinnene nævner dem, også i "server med dressing".
+const RE_TILRET = /(dressing|sovs|sauce|creme|coleslaw|dip|pesto)(en|n)?$/i;
+const RE_HANDLING = /^(brun|kog|steg|bag|lav|skær|rør|pisk|bland|saml|forbered|tilbered|gør|læg|svits|damp|rist|grill|varm|hak|ælt|form|rul)\s+(\p{L}+\s+)*\p{L}+(en|et|ne)$/iu;
+const FYLDORD = new Set('til og på med den det der som fra ved efter eller samt lidt frisk friske hakket hakkede finthakket revet brune hvide røde grønne gule sorte store små stor lille mørk mørke lys lyse tørret tørrede stødt fint groft ekstra gerne økologisk økologiske usaltet'.split(' '));
+const BASIS = new Set('salt peber vand olie smør bagepapir'.split(' '));
+const stamme = (w) => { const f = TIL_FLERTAL.get(w) || w; return (f.length > 4 && !f.endsWith('ris') ? f.replace(/(erne|ene|ens|ets|en|et|er|ne|e|n|s)$/, '') : f).replace(/([^aeiouyæøå])\1$/, '$1'); };
+const ordI = (t) => (t.toLowerCase().match(/\p{L}+/gu) || []).filter((w) => w.length >= 2 && !FYLDORD.has(w));
+const sammeOrd = (a, b) => {
+  const x = stamme(a), y = stamme(b);
+  if (x === y) return true;
+  const [k, l] = x.length <= y.length ? [x, y] : [y, x];
+  return (k.length >= 4 && (l.startsWith(k) || l.endsWith(k))) || (k.length >= 6 && k.slice(0, 6) === l.slice(0, 6));
+};
+// Trinnene siger ofte "kødet", "løg" og "ris" om oksekød, rødløg og jasminris.
+const KORTE = new Set(['kød', 'løg', 'ris', 'ost', 'mel', 'kål', 'fisk', 'nød', 'brød', 'olie']);
+const naevner = (trinord, vare) => trinord.some((w) => vare.some((v) => sammeOrd(w, v) || (KORTE.has(stamme(w)) && stamme(v).endsWith(stamme(w)))));
+// "Grøntsagerne" og "krydderierne" dækker alle varer af den slags.
+const RE_SLAGS = [[/^grøn(t|tsag)/, 'Frugt og grønt'], [/^kryd/, 'Krydderier'], [/^(kød|fisk)/, 'Kød og fisk']];
+const deler = (a, b) => a.some((x) => b.some((y) => sammeOrd(x, y)));
+
+const ER_OVERSKRIFT = 'Er det en ingrediens? Hvis det er en overskrift, så fjern linjen.';
+
+function grupper(raekker, erHoved = (x) => x.type === 'overskrift') {
+  const ud = [{ titel: null, raekker: [] }];
+  for (const x of raekker) {
+    if (erHoved(x)) ud.push({ titel: x.tekst, hoved: x, raekker: [] });
+    else ud[ud.length - 1].raekker.push(x);
+  }
+  return ud.filter((g) => g.titel !== null || g.raekker.length);
+}
+
+// Har en delret kun ingredienser eller kun fremgangsmåde, skæres den fra. Der sammenlignes hele delretter,
+// for enkelte varer kan hedde noget forskelligt de to steder (tomatpuré og tomatkoncentrat).
+// Bruges delrettens varer i andre trin, eller er noget andet uklart, bliver den.
+function skaerTil(ingredienser, trin) {
+  const saml = (G) => G.flatMap((g) => (g.hoved ? [g.hoved, ...g.raekker] : g.raekker));
+  const passer = (a, b) => a.titel !== null && b.titel !== null && (ligner(a.titel, b.titel) || deler(ordI(a.titel), ordI(b.titel)));
+  // En overskrift uden varer under sig er en rest. "SALT OG PEBER" er dog en vare.
+  const medVarer = (g) => g.raekker.length || (harKendtOrd(g.titel) && !/(salat|sovs|sauce|brød|suppe|steg|mos|kage)$/i.test(g.titel)) || ordI(g.titel).every((w) => KENDTE_ORD.has(w) || BASIS.has(w));
+  const alleT = grupper(trin), T = alleT.filter((g) => g.raekker.length);
+  // "Ris" kan være både en vare og navnet på en delret. Her prøves den som navn.
+  const I = grupper(ingredienser, (x) => x.type === 'overskrift' || (x.tvivl && x.tvivl.tekst === ER_OVERSKRIFT)).filter((g) => (g.hoved && g.hoved.type === 'vare') || medVarer(g));
+
+  const faelles = (g) => g.titel === null || RE_FAELLES.test(g.titel);
+  const fast = (g) => faelles(g) || RE_DEL.test(g.titel);
+  const parI = I.filter((a) => T.some((b) => passer(a, b)));
+  const parT = T.filter((b) => I.some((a) => passer(a, b)));
+  const navneord = (g) => g.raekker.map((x) => ordI(laesVare(x.tekst).navn)).filter((o) => o.length);
+  const saetninger = trin.flatMap((x) => x.tekst.split(/[.!?]\s+/));
+  const trinord = saetninger.flatMap(ordI);
+  // Hovedretten kan stå uden overskrift begge steder.
+  const hoved = I.find((g) => g.titel === null);
+  const udenNavn = !parI.length && !!hoved && T.some((g) => g.titel === null) && navneord(hoved).some((v) => deler(v, trinord));
+  // Først når mindst én delret findes begge steder, er overskrifterne navne på delretter begge steder.
+  if (!parI.length && !udenNavn) return [saml(I), trin];
+
+  const varer = I.flatMap(navneord);
+  const slags = (g) => new Set(g.raekker.map((x) => { const v = laesVare(x.tekst); return findAfdeling(v.navn, v.enhed, v.note); }));
+  const alleSlags = new Set(I.flatMap((g) => [...slags(g)]));
+  const slagsord = (w) => RE_SLAGS.find(([re]) => re.test(w));
+  // Kan trinnene handle om en del af listen, der ikke er fundet et trin til, skal der mere til at skære dem fra.
+  const ledig = I.some((g) => g.raekker.length && !parI.includes(g) && !RE_FAELLES.test(g.titel || ''));
+  const fremmed = (g) => {
+    const mad = [...new Set(g.raekker.flatMap((x) => ordI(x.tekst)).filter((w) => !BASIS.has(w) && (harMadord(w) || slagsord(w))))];
+    const ukendte = mad.filter((w) => !varer.some((v) => naevner([w], v)) && !(slagsord(w) && alleSlags.has(slagsord(w)[1])));
+    // "Kartofler" over trinnene er selv en vare, der mangler på listen.
+    const navn = !RE_TILRET.test(g.titel) && ordI(g.titel).some((w) => harMadord(w) && !varer.some((v) => naevner([w], v)));
+    const samler = g.raekker.some((x) => /\bdet hele\b/i.test(x.tekst));
+    return ukendte.length >= (navn && !samler ? 0 : 2) && ukendte.length >= (ledig ? 0.75 : 0.5) * mad.length;
+  };
+  const beholdT = alleT.filter((g) => !g.raekker.length || parT.includes(g) || fast(g) || RE_HANDLING.test(g.titel) || !fremmed(g));
+  // Et trin under et andet navn kan høre til en delret, der ikke er fundet et trin til.
+  const uafklaret = beholdT.some((g) => g.raekker.length && !parT.includes(g) && !faelles(g));
+
+  const kendte = I.filter((g) => parI.includes(g) || fast(g)).flatMap(navneord);
+  const brugt = (g) => {
+    const titel = ordI(g.titel);
+    // "Hæld dressingen over" betyder, at delen bruges. "Server med rødkålssalat" gør ikke.
+    const naevnt = (s) => ordI(s).some((w) => titel.some((o) => stamme(o) === stamme(w) || (w.length >= 5 && !harMadord(w) && w.slice(0, 5) === o.slice(0, 5)) || (RE_TILRET.test(w) && RE_TILRET.test(o) && sammeOrd(o, w))));
+    // "Server med ris" er nok, når delen kun er risene selv.
+    const raavare = navneord(g).every((v) => v.some((w) => BASIS.has(w)) || naevner(titel, v));
+    const foerServering = (s) => (/serveres|tilbehør/i.test(s) ? '' : s.split(/server|servér|anret/i)[0]);
+    if (saetninger.some((s) => naevnt(RE_TILRET.test(g.titel) || raavare ? s : foerServering(s)))) return true;
+    if (navneord(g).every((v) => v.some((w) => BASIS.has(w) || w === 'sukker' || w === 'mel'))) return true;
+    const kendteSlags = new Set(I.filter((o) => o !== g && (parI.includes(o) || fast(o))).flatMap((o) => [...slags(o)]));
+    if (trinord.some((w) => slagsord(w) && slags(g).has(slagsord(w)[1]) && !kendteSlags.has(slagsord(w)[1]))) return true;
+    const egne = navneord(g).filter((v) => !kendte.some((k) => deler(v, k)));
+    if (!egne.length) return false;
+    const ord = trinord.filter((w) => !titel.some((o) => sammeOrd(o, w) && w.length >= o.length) && !kendte.some((k) => deler([w], k)));
+    return egne.filter((v) => naevner(ord, v)).length >= (udenNavn ? 1 : Math.max(1, 0.4 * egne.length));
+  };
+  const beholdI = I.filter((g) => parI.includes(g) || fast(g) || uafklaret || (g.hoved.type === 'vare' && g.raekker.length < 2 && !deler(ordI(g.titel), navneord(g).flat())) || brugt(g));
+  // Et navn, der også står over trinnene, er en overskrift.
+  for (const g of parI) if (g.hoved.type === 'vare') g.hoved = { ...g.hoved, type: 'overskrift', tvivl: undefined };
+  return [saml(beholdI), saml(beholdT)];
+}
+
 // billeder: [{ bredde, hoejde, linjer: [{ tekst, konf, x0, y0, y1, portioner? }] }]
 export function lavKladde(billeder) {
   const dele = samlBilleder(billeder).map((d, i, alle) => tolkDel(d, i, alle));
   const p = dele.find((d) => d.portioner);
   const navn = (dele.find((d) => d.navn) || { navn: '' }).navn;
   const rens = ({ type, tekst, tvivl }) => (tvivl ? { type, tekst, tvivl } : { type, tekst });
+  const [ingredienser, trin] = skaerTil(samlIngredienser(dele), samlTrin(dele));
   return {
     navn,
     portioner: p ? p.portioner : null,
     tjekPortioner: !!(p && p.tjekPortioner) || new Set(dele.map((d) => d.portioner).filter(Boolean)).size > 1,
-    ingredienser: samlIngredienser(dele).map(rens),
-    trin: samlTrin(dele).map(rens),
+    ingredienser: ingredienser.map(rens),
+    trin: trin.map(rens),
   };
 }
 

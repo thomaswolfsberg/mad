@@ -180,6 +180,8 @@ export async function laesBilleder(filer, vis) {
         const p0 = ord[0] && ord[0].bbox, ph = p0 ? p0.y1 - p0.y0 : 0;
         if (ord.length > 1 && ord[0].text.length <= 2 && ph < 0.55 * (y1 - y0) && Math.abs(p0.x1 - p0.x0 - ph) < 0.5 * ph) ord = ord.slice(1);
         const linje = { tekst: ord.map((w) => w.text).join(' '), konf: l.confidence, x0: ord === l.words || !ord.length ? x0 : ord[0].bbox.x0, y0, y1 };
+        // Punkterne i en menu står spredt ud over linjen.
+        linje.spredt = ord.filter((w, i) => i > 0 && w.bbox.x0 - ord[i - 1].bbox.x1 > 1.5 * (y1 - y0)).length >= 2;
         if (/portioner|personer/i.test(linje.tekst) && linje.tekst.length < 40) {
           if (!laesPortioner(linje.tekst)) linje.portioner = await laesPortionstal(worker, billede, ord);
         } else if (linje.tekst.length < 70) await findBroek(worker, billede, linje, ord);

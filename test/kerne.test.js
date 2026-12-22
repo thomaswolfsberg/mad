@@ -257,17 +257,127 @@ test('varianter i noten, pr. person og store bogstaver', () => {
   assert.equal(k.ingredienser.filter((x) => x.type === 'vare').length, 5);
 });
 
-test('en linje, der er skåret over ved kanten, bliver gul', () => {
-  for (const sidste of [['1. Kog pastaen, og gem en kop', 'vrøvl xkq zzhest'], ['1. Kog pastaen.', '2. Vrøvl xkq zzhest']]) {
-    const b = billede(0, 9, ['Fremgangsmåde', ...sidste]);
-    b.linjer[2].konf = 20;
-    b.hoejde = b.linjer[2].y1;
-    const k = lavKladde([b]);
-    assert.match(k.trin.at(-1).tvivl.tekst, /skåret over/);
-  }
-  const b = billede(0, 9, ['Ingredienser', '200 g mel', '2 æg', 'xkq zzhest']);
-  b.linjer[3].konf = 20;
-  assert.ok(lavKladde([b]).ingredienser.at(-1).tvivl);
+/* ---------- Det unødvendige skæres fra ---------- */
+
+const kant = (b, nr = b.linjer.length - 1) => { b.linjer[nr].konf = 20; b.hoejde = b.linjer[nr].y1; return b; };
+const trinene = (k) => k.trin.filter((x) => x.type === 'trin').map((x) => x.tekst);
+
+test('overskårne linjer og volapyk fjernes', () => {
+  let k = lavKladde([kant(billede(0, 9, ['Ingredienser', '200 g mel', '2 æg', 'VV ATYrAÆ AJDcrria']))]);
+  assert.deepEqual(varer(k), ['200 g mel', '2 æg']);
+  const midt = billede(0, 9, ['Fremgangsmåde', '1. Kog pastaen, og gem en kop', 'vrøvl xkq zzhest']);
+  midt.linjer[2].y0 -= 30;
+  midt.linjer[2].y1 -= 30;
+  k = lavKladde([kant(midt)]);
+  assert.deepEqual(trinene(k), ['Kog pastaen, og gem en kop']);
+  assert.match(k.trin[0].tvivl.tekst, /Slutningen/);
+  k = lavKladde([kant(billede(0, 9, ['Fremgangsmåde', '1. Kog pastaen.', '2. Vrøvl xkq zzhest']))]);
+  assert.deepEqual(trinene(k), ['Kog pastaen.']);
+  assert.equal(k.trin[0].tvivl, undefined);
+  const b = billede(0, 9, ['Ingredienser', '200 g mel', 'Xq wrr zk', 'salt']);
+  b.linjer[2].konf = 20;
+  assert.deepEqual(varer(lavKladde([b])), ['200 g mel', 'salt']);
+});
+
+test('usikkert læste ingredienser markeres stadig', () => {
+  const b = billede(0, 9, ['Ingredienser', '200 g mel', 'grovt saIt', '1isksalt', '50 g smør']);
+  b.linjer[2].konf = 45;
+  b.linjer[3].konf = 24;
+  const k = lavKladde([b]);
+  assert.equal(varer(k).length, 4);
+  assert.equal(k.ingredienser.filter((x) => x.tvivl).length, 2);
+});
+
+test('knapper, reklamer og menuer fjernes', () => {
+  const b = billede(0, 9, ['Ingredienser', '200 g mel', 'Annonce', '2 æg', 'Tilføj til indkøbsliste', 'Forside Søg Favoritter']);
+  b.linjer[5].spredt = true;
+  assert.deepEqual(varer(lavKladde([b])), ['200 g mel', '2 æg']);
+});
+
+const F = 'Fremgangsmåde';
+// Der er luft over overskrifterne i fremgangsmåden.
+const luft = (b) => { let y = 0; for (const l of b.linjer) { if (!/^\d/.test(l.tekst)) y += 60; l.y0 += y; l.y1 += y; } return b; };
+const ret2 = (ing, trin) => lavKladde([billede(0, 40, ['Ingredienser', ...ing]), luft(billede(0, 40, [F, ...trin]))]);
+const STEG = ['STEG', '500 g oksekød', '1 stk. løg', '1 spsk. olie', '1 spsk. tomatpuré'];
+const STEGTRIN = ['Steg', '1. Brun kødet og løget i olie med tomatkoncentrat.'];
+const SOVSEN = ['SOVS', '4 dl bouillon', '2 spsk. mel', '1 dl fløde'];
+const SOVSTRIN = ['Sovs', '2. Kog bouillon og fløde op, og jævn med mel.'];
+
+test('delret med kun ingredienser eller kun fremgangsmåde fjernes', () => {
+  let k = ret2([...STEG, ...SOVSEN, 'RØDKÅLSSALAT', '400 g rødkål', '2 spsk. olivenolie', '1 spsk. ahornsirup'], [...STEGTRIN, ...SOVSTRIN]);
+  assert.deepEqual(varer(k), [...STEG, ...SOVSEN]);
+  k = ret2([...STEG, ...SOVSEN, 'RØDKÅLSSALAT', '400 g rødkål', '1 spsk. ahornsirup'], [...STEGTRIN, ...SOVSTRIN, '3. Server stegen med rødkålssalat.']);
+  assert.deepEqual(varer(k), [...STEG, ...SOVSEN]);
+  k = ret2([...STEG, ...SOVSEN], [...STEGTRIN, ...SOVSTRIN, 'Kartoffelmos', '3. Kog kartoflerne, og mos dem med mælk og smør.']);
+  assert.equal(k.trin.length, 4);
+  k = ret2([...STEG, 'KARTOFFELMOS'], [...STEGTRIN, ...SOVSTRIN]);
+  assert.deepEqual(varer(k), STEG);
+});
+
+test('intet fjernes, når det er uklart eller kun den ene side er med', () => {
+  const alle = (ing, trin) => { const k = ret2(ing, trin); assert.deepEqual(varer(k), ing); assert.equal(trinene(k).length, trin.filter((t) => /^\d/.test(t)).length); };
+  // Kun den ene side har delretter.
+  alle([...STEG, ...SOVSEN], ['1. Brun kødet og løget.', '2. Kog sovsen.']);
+  alle(['500 g oksekød', '1 stk. løg', '4 dl bouillon'], [...STEGTRIN, ...SOVSTRIN]);
+  // Delen bruges i trin under en anden overskrift.
+  alle([...STEG, 'MARINADE', '2 spsk. sojasauce', '1 spsk. honning'], ['Steg', '1. Vend kødet i sojasauce og honning.', '2. Brun kødet og løget i olie.']);
+  alle([...STEG, 'KRYDDERIBLANDING', '1 tsk. spidskommen', '1 tsk. paprika'], ['Steg', '1. Gnid kødet med krydderiblandingen.', '2. Brun kødet.']);
+  alle([...STEG, 'DRESSING', '2 spsk. sojasauce', '1 stk. lime'], ['Steg', '1. Brun kødet og løget.', '2. Anret det i skåle, og hæld dressing over.']);
+  alle([...STEG, 'RIS', '300 g jasminris', '6 dl vand'], ['Steg', '1. Brun kødet og løget.', '2. Kog risene, og server dem til.']);
+  alle([...STEG, 'RUB', '1 tsk. spidskommen', '1 tsk. paprika'], ['Steg', '1. Gnid kødet med krydderierne.', '2. Brun kødet.']);
+  alle(['MØRBRAD', '1 stk. svinemørbrad', '1 stk. løg', ...SOVSEN], ['Brun kødet', '1. Varm smør og olie op, og steg det på alle sider.', ...SOVSTRIN]);
+  // Trinnene bruger kortere og bredere ord end listen.
+  alle(['500 g hakket oksekød', '2 stk. rødløg', '1 dåse hakkede tomater', '400 g spaghetti'], ['1. Kog spaghettien.', 'Kødsovs', '2. Brun kødet i en gryde.', '3. Tilsæt løg.', '4. Hæld tomaterne ved.']);
+  alle(['MOS', '1 kg kartofler', '1 dl mælk', 'FARS', '500 g hakket svinekød', '1 stk. skalotteløg', '1 stk. æg'], ['Mos', '1. Kog kartoflerne, og mos dem med mælk.', 'Frikadeller', '2. Rør kødet med æg og løg.', '3. Steg dem.']);
+  alle(['RIS', '300 g jasminris', 'GRYDERET', '500 g oksekød', '2 stk. rødløg', '1 stk. peberfrugt'], ['Ris', '1. Kog risene.', 'Sådan laver du retten', '2. Brun kødet med løg.', '3. Tilsæt peberfrugt.']);
+  alle(['500 g kylling', '3 stk. gulerødder', '1 stk. broccoli', '1 spsk. karry', '2 spsk. soja'], ['1. Skær kyllingen ud.', 'Wok', '2. Steg grøntsagerne ved høj varme.', '3. Tilsæt krydderierne og soja.']);
+  alle([...STEG, 'PANERING', '2 stk. æg', '1 dl rasp'], ['Steg', '1. Paner kødet, og steg det med løg.']);
+  alle([...STEG, 'RIS', '300 g basmatiris'], ['Steg', '1. Brun kødet og løget.', '2. Server med ris.']);
+  alle([...SOVSEN, 'TORSK', '700 g torskeryg', '2 spsk. olivenolie'], [...SOVSTRIN, 'Fisk', '3. Pensl fisken med olie, og bag den i ovnen.']);
+  alle(['500 g kylling', '300 g jasminris'], ['1. Steg kyllingen.', 'Risene', '2. Kog risene.']);
+  // Fælles trin og varer til servering.
+  alle([...STEG, ...SOVSEN], ['Klargøring', '1. Tænd ovnen, og smør et fad med smør.', ...STEGTRIN, ...SOVSTRIN, 'Afslutning', '3. Drys med persille og citron.']);
+  alle([...STEG, 'TIL SERVERING', '1 bundt persille'], [...STEGTRIN, 'Samling', '2. Skær kødet i skiver, og anret det på et fad.']);
+  // Overskrifterne er ikke navne på delretter.
+  alle([...STEG, ...SOVSEN], ['Dag 1', '1. Brun kødet.', 'Dag 2', '2. Varm det hele op.']);
+  // Overskrifterne er skrevet lidt forskelligt.
+  alle(['TIL SALATEN', '1 stk. agurk', '2 stk. tomater', 'BRUN SOVS', '4 dl bouillon', '2 spsk. mel'], ['Salat', '1. Skær grøntsagerne ud.', 'Sovsen', '2. Kog det op.']);
+  assert.deepEqual(varer(lavKladde([billede(0, 40, ['Ingredienser', ...STEG, ...SOVSEN])])), [...STEG, ...SOVSEN]);
+  assert.equal(lavKladde([luft(billede(0, 40, [F, ...STEGTRIN, ...SOVSTRIN]))]).trin.length, 4);
+});
+
+test('korte trin uden nummer og punktum forsvinder ikke', () => {
+  const k = lavKladde([billede(0, 40, ['Ingredienser', '300 g ris', '2 stk. løg', '50 g smør', F, 'Kog risene', 'Hak løgene fint', 'Steg løgene i smør', 'Vend risene i', 'Server'])]);
+  assert.equal(k.trin.length, 5);
+});
+
+test('navnet på en delret kan også være en vare', () => {
+  const b = billede(0, 40, ['Ingredienser', 'Kødboller', '500 g kød', '1 stk. løg', '1 stk. æg', 'Kartofler', '1 kg kartofler', '1 dl mælk']);
+  for (const i of [1, 5]) b.linjer[i].x0 = 40;
+  const k = lavKladde([b, luft(billede(0, 40, [F, 'Kødboller', '1. Rør kød, løg og æg sammen.']))]);
+  assert.deepEqual(k.ingredienser.map((x) => [x.type, x.tekst]), [['overskrift', 'Kødboller'], ['vare', '500 g kød'], ['vare', '1 stk. løg'], ['vare', '1 stk. æg']]);
+  assert.equal(k.ingredienser.some((x) => x.tvivl), false);
+});
+
+test('en ekstra delret fjernes, også når hovedretten ikke har overskrift', () => {
+  const k = ret2(['500 g oksekød', '1 stk. løg', 'TZATZIKI', '1 stk. agurk', '3 dl yoghurt'], ['1. Brun kødet og løget.']);
+  assert.deepEqual(varer(k), ['500 g oksekød', '1 stk. løg']);
+});
+
+test('navnet bliver, når det står samme sted på to billeder', () => {
+  const med = (linjer) => { const b = billede(0, 40, linjer); b.linjer.unshift({ tekst: 'Moussaka', konf: 95, x0: 40, y0: 100, y1: 160 }); return b; };
+  const k = lavKladde([med(['Ingredienser', '500 g oksekød', '2 stk. auberginer', '1 stk. løg']), med([F, '1. Brun kødet og løget.', '2. Læg auberginerne i et fad.'])]);
+  assert.equal(k.navn, 'Moussaka');
+  assert.equal(varer(k).length, 3);
+  assert.equal(k.trin.length, 2);
+});
+
+test('antal portioner og trin går ikke tabt sammen med menuer og reklamer', () => {
+  const b = billede(0, 9, ['Portioner 4', 'Ingredienser', '200 g mel', '2 æg', F, '1. Bag brødet.', 'Læg brødet i en kurv']);
+  b.linjer[0].spredt = true;
+  const k = lavKladde([b]);
+  assert.equal(k.portioner, 4);
+  assert.match(trinene(k).join(' '), /kurv/);
 });
 
 /* ---------- Backup ---------- */
